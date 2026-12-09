@@ -106,7 +106,6 @@ export const PhoneView: React.FC = () => {
     const client = new ReconnectingWsClient({
       onStatusChange: (status) => setConnStatus(status),
       onOpen: () => {
-        setPendingChoice(null);
         const session = activeSessionRef.current;
         if (session) {
           client.send({
@@ -130,6 +129,7 @@ export const PhoneView: React.FC = () => {
             activeSessionRef.current = session;
             savePlayerSession(session);
             setPlayerState(msg.state);
+            setPendingChoice(null);
             setErrorMsg(null);
             setJoining(false);
             return;
