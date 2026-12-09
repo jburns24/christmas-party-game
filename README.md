@@ -4,6 +4,18 @@ A Jackbox-style holiday party trivia game designed for ~16–30 players on phone
 
 > **Privacy Rule:** This repository is **public**. Never commit real party questions, real employee names, Slack quotes, or company data. Only `app/questions.sample.json` (with obviously fake names like `Elf A`, `Reindeer B`) is tracked. `questions.json` and `*.private.json` are gitignored.
 
+## Gameplay Demos
+
+### Host TV Screen (`/host`)
+*Lobby with QR code & live joins → 6-choice trivia with live lock-in bar → reveal with First-to-Lock-In callout & backstory → scoreboard → Most Likely To vote → final podium.*
+
+![Host TV Gameplay Demo](docs/demos/host-gameplay.gif)
+
+### Phone Client (`/?code=XXXX`)
+*Join with prefilled room code → lobby wait → 2×3 mobile tap targets & instant lock-in → round feedback & points → final podium.*
+
+![Phone Client Gameplay Demo](docs/demos/phone-gameplay.gif)
+
 ## Features
 
 - **Host TV Screen (`/host`)**:
