@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+app/node_modules/
+
+# Build output
+dist/
+app/dist/
+
+# Private / real party questions — NEVER commit real questions or company data
+questions.json
+**/questions.json
+*.private.json
+**/*.private.json
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# Coverage & test artifacts
+coverage/
+app/coverage/
+test-results/
