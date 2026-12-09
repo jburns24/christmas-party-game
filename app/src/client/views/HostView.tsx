@@ -796,15 +796,16 @@ export const HostView: React.FC = () => {
               {[1, 0, 2].map((idx) => {
                 const entry = roomState.scoreboard[idx];
                 if (!entry) return null;
-                const place = idx + 1;
+                const displayRank = entry.rank;
+                const pedestalStyle = Math.min(3, displayRank);
+                const medalLabel =
+                  displayRank === 1 ? "★ 1st" : displayRank === 2 ? "✦ 2nd" : `◆ ${displayRank}rd`;
                 return (
-                  <div key={entry.playerId} className={`podium-col podium-place-${place}`}>
-                    <div className="podium-medal">
-                      {place === 1 ? "★ 1st" : place === 2 ? "✦ 2nd" : "◆ 3rd"}
-                    </div>
+                  <div key={entry.playerId} className={`podium-col podium-place-${pedestalStyle}`}>
+                    <div className="podium-medal">{medalLabel}</div>
                     <div className="podium-player-name">{entry.playerName}</div>
                     <div className="podium-player-score">{entry.score.toLocaleString()} pts</div>
-                    <div className="podium-pedestal">{place}</div>
+                    <div className="podium-pedestal">{displayRank}</div>
                   </div>
                 );
               })}

@@ -132,6 +132,36 @@ describe("RoomManager game flow", () => {
     expect(afterReplay.players).toHaveLength(2);
     expect(afterReplay.players.every((p) => p.score === 0)).toBe(true);
 
+    // Leaving in lobby removes player and frees their name
+    expect(rm.leavePlayer(room.code, p2.id)).toBe(true);
+    expect(rm.getHostState(room.code).players).toHaveLength(1);
+    expect(() => rm.joinPlayer(room.code, "Elf Two")).not.toThrow();
+
+    rm.dispose();
+  });
+
+  it("skips the upcoming question when Skip Next is pressed on the scoreboard", () => {
+    const rm = new RoomManager({
+      defaultBanks: [BANK_A, BANK_B],
+      defaultQuestionSource: "file",
+      defaultTimerSeconds: 0,
+      scoring: DEFAULT_SCORING_CONFIG,
+    });
+    const room = rm.createRoom();
+    rm.startGame(room.code);
+    // Q0 -> reveal -> scoreboard
+    rm.revealQuestion(room.code);
+    rm.nextStep(room.code);
+    expect(rm.getHostState(room.code).phase).toBe("scoreboard");
+    expect(rm.getHostState(room.code).currentQuestionIndex).toBe(0);
+
+    // Skip Next from scoreboard skips Q1 (a2) and lands directly on Q2 (b1)
+    rm.skipQuestion(room.code);
+    const afterSkip = rm.getHostState(room.code);
+    expect(afterSkip.phase).toBe("question");
+    expect(afterSkip.currentQuestionIndex).toBe(2);
+    expect(afterSkip.currentQuestion?.id).toBe("b1");
+
     rm.dispose();
   });
 });

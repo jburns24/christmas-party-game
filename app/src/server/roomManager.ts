@@ -255,6 +255,20 @@ export class RoomManager {
     return true;
   }
 
+  leavePlayer(roomCode: string, playerId: string): boolean {
+    const room = this.getRoom(roomCode);
+    if (!room) return false;
+    const player = room.players.get(playerId);
+    if (!player) return false;
+    room.lastActivityAt = Date.now();
+    if (room.phase === "lobby") {
+      room.players.delete(playerId);
+      return true;
+    }
+    player.connected = false;
+    return true;
+  }
+
   setUploadedQuestions(roomCode: string, questions: Question[], bankName?: string): RoomRecord {
     const room = this.requireRoom(roomCode);
     if (room.phase !== "lobby") {
@@ -475,7 +489,10 @@ export class RoomManager {
       return room;
     }
 
-    const nextIdx = room.currentQuestionIndex + 1;
+    // From "question", skip the active question (+1).
+    // From "scoreboard" or "reveal", skip the upcoming question (+2).
+    const step = room.phase === "question" ? 1 : 2;
+    const nextIdx = room.currentQuestionIndex + step;
     if (nextIdx >= room.questions.length) {
       room.phase = "podium";
       return room;

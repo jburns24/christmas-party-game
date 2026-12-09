@@ -154,6 +154,7 @@ export type ClientMessage =
   | { type: "host:set_bank_selection"; selectedBankIds: string[]; shuffle: boolean; questionLimit: number }
   | { type: "host:reset_questions" }
   | { type: "player:join"; roomCode: string; name: string; playerId?: string }
+  | { type: "player:leave" }
   | { type: "player:lock_in"; choice: string };
 
 export type ServerMessage =

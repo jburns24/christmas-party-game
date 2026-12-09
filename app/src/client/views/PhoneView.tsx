@@ -62,6 +62,7 @@ export const PhoneView: React.FC = () => {
   const [playerState, setPlayerState] = useState<PlayerSelfState | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
+  const [pendingChoice, setPendingChoice] = useState<string | null>(null);
   const [displaySecondsLeft, setDisplaySecondsLeft] = useState<number | null>(null);
   const [serverVersion, setServerVersion] = useState<string | undefined>(undefined);
 
@@ -76,6 +77,11 @@ export const PhoneView: React.FC = () => {
       .then((d: { version?: string }) => setServerVersion(d.version))
       .catch(() => undefined);
   }, []);
+
+  // Reset optimistic pending choice when question changes or server confirms lock-in
+  useEffect(() => {
+    setPendingChoice(null);
+  }, [playerState?.phase, playerState?.currentQuestion?.id, playerState?.lockedChoice]);
 
   // Countdown sync for active question
   useEffect(() => {
@@ -139,11 +145,15 @@ export const PhoneView: React.FC = () => {
             return;
           case "error":
             setJoining(false);
+            if (msg.code === "ALREADY_LOCKED_IN") {
+              return;
+            }
             if (msg.code === "ROOM_NOT_FOUND") {
               activeSessionRef.current = null;
               savePlayerSession(null);
               setPlayerState(null);
             }
+            setPendingChoice(null);
             setErrorMsg(msg.message);
             return;
           case "host:room_created":
@@ -198,14 +208,20 @@ export const PhoneView: React.FC = () => {
   };
 
   const handleLockIn = (choice: string) => {
-    if (!playerState || playerState.lockedChoice !== null) return;
-    wsRef.current?.send({ type: "player:lock_in", choice });
+    if (!playerState || playerState.lockedChoice !== null || pendingChoice !== null) return;
+    setPendingChoice(choice);
+    const sent = wsRef.current?.send({ type: "player:lock_in", choice });
+    if (!sent) {
+      setPendingChoice(null);
+    }
   };
 
   const handleLeaveRoom = () => {
+    wsRef.current?.send({ type: "player:leave" });
     activeSessionRef.current = null;
     savePlayerSession(null);
     setPlayerState(null);
+    setPendingChoice(null);
     setErrorMsg(null);
   };
 
@@ -351,15 +367,16 @@ export const PhoneView: React.FC = () => {
             >
               {playerState.currentQuestion.choices.map((choice, idx) => {
                 const theme = getChoiceTheme(idx);
-                const isSelected = playerState.lockedChoice === choice;
-                const isLockedOther =
-                  playerState.lockedChoice !== null && playerState.lockedChoice !== choice;
+                const effectiveChoice = playerState.lockedChoice ?? pendingChoice;
+                const isLocked = effectiveChoice !== null;
+                const isSelected = effectiveChoice === choice;
+                const isLockedOther = isLocked && effectiveChoice !== choice;
 
                 return (
                   <button
                     key={choice}
                     type="button"
-                    disabled={playerState.lockedChoice !== null}
+                    disabled={isLocked}
                     onClick={() => handleLockIn(choice)}
                     className={`phone-choice-btn ${theme.className} ${
                       isSelected ? "selected" : ""

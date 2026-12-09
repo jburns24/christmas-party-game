@@ -340,6 +340,20 @@ export class WsHub {
           return;
         }
 
+        case "player:leave": {
+          if (session.role === "player" && session.roomCode && session.playerId) {
+            const prevRoom = session.roomCode;
+            const prevPlayerId = session.playerId;
+            session.role = "unassigned";
+            session.roomCode = null;
+            session.playerId = null;
+            if (this.roomManager.leavePlayer(prevRoom, prevPlayerId)) {
+              this.broadcastRoomState(prevRoom);
+            }
+          }
+          return;
+        }
+
         case "player:lock_in": {
           if (session.role !== "player" || !session.roomCode || !session.playerId) {
             this.sendError(session.ws, "NOT_IN_ROOM", "Join a room before answering.");
