@@ -22,19 +22,21 @@ A Jackbox-style holiday party trivia game designed for ~16–30 players on phone
   - Festive Christmas theme sized for reading from across a room.
   - 4-letter room code, shareable join URL, local SVG QR code, and live player lobby.
   - Protected by `HOST_PASSWORD` so strangers on the internet cannot host or view questions.
-  - **Multiple question banks**: load a single file, a directory of `.json` banks, or a comma-separated list via `QUESTIONS_PATH`, or upload/paste a JSON bank directly in the lobby.
-  - **Lobby deck controls**: toggle which bank(s) to play, enable/disable shuffle, set a question limit (e.g. play 20), and configure the optional countdown timer (`Off`, `15s`, `20s`, `30s`, `45s`).
-  - **Live question view**: up to 6 choices in a color-coded 2×3 grid with distinct icons, live `X of N locked in` progress bar, countdown timer, `Reveal Answer`, and `Skip Question`.
-  - **Reveal & scoring**: highlights winning choice(s), shows who picked what, displays a **First to Lock In** callout, shows optional `reveal_note` backstory, and awards speed-based points by lock-in order.
-  - **Scoreboard & Final Podium**: ranked leaderboard between questions, 1st/2nd/3rd podium at the end, plus `Same Players (Replay)` and `New Room`.
+  - **Multiple question banks & question-count picker**: load a single file, a directory of `.json` banks, or a comma-separated list via `QUESTIONS_PATH`, or upload/paste a JSON bank directly in the lobby. Pick which bank(s) to play and choose **Play All** or any count up to the full pool (drawn randomly without repeats).
+  - **ElevenLabs Voice Reading**: reads each question prompt aloud server-side (API key never reaches the browser), caches audio per question ID in memory, and prefetches the next question during the current reveal. Falls back automatically to browser `speechSynthesis` (or skips straight to the timer) if unconfigured or unavailable, with a server-side safety cap and a host **Voice: ON / Muted** toggle plus **Skip Voice & Start Timer** button.
+  - **Answer timer & live question view**: up to 6 choices in a color-coded 2×3 grid with distinct icons. Phones stay locked while the question is read aloud; the answer timer (default **3 seconds**) starts once reading finishes, with a live `X of N locked in` progress bar and automatic reveal when time runs out.
+  - **Pause after reveal**: reveal highlights winning choice(s), shows who picked what, displays a **First to Lock In** callout, shows optional `reveal_note` ("Backstory") card, and lists all question winners in lock-in order with points earned. Waits for the host to press **Next** (no auto-advance from reveal or scoreboard).
+  - **Scoreboard & Final Podium**: ranked leaderboard between questions, 1st/2nd/3rd podium with **Co-Winners** display on ties, plus `Same Players (Replay)` and `New Room`.
 - **Phone Client (`/` and `/?code=XXXX`)**:
   - Mobile-first UI with large tap targets in a 2×3 color-coded grid.
+  - Optional `JOIN_PASSWORD` gate on the join screen (separate from `HOST_PASSWORD`).
+  - **Example Question preview** on the landing/join screen (built-in fake Christmas sample, or an optional `SAMPLE_QUESTION_ID` from the loaded pool with answer hidden and excluded from play).
   - Lock-in answers cannot be changed once tapped.
   - Auto-reconnects with exponential backoff, 25s app-level ping/pong (Cloudflare Tunnel safe), and automatic rejoin via persisted `playerId` + `roomCode` when phones wake from sleep.
 
 ## Quick Start (Local Development)
 
-Requires Node.js 22+.
+Requires Node.js 22+. Copy `.env.example` if you want to customize local settings.
 
 ```bash
 cd app
@@ -61,21 +63,29 @@ npm run dev:client
 
 ## Environment Variables
 
+See `.env.example` for a ready-to-copy template (never commit real secrets).
+
 | Variable | Default | Description |
 |---|---|---|
-| `PORT` | `3000` | HTTP + WebSocket listen port |
+| `PORT` | `3000` | HTTP + WebSocket listen port. |
 | `HOST_PASSWORD` | *(empty — open)* | Password required to unlock `/host` and issue host WebSocket commands. **Set this in production.** |
-| `QUESTIONS_PATH` | `app/questions.sample.json` | Path to a single `.json` file, a directory containing `.json` files (each file becomes a selectable bank), or a comma-separated list of files/directories. |
-| `QUESTION_TIMER_SECONDS` | `20` | Default per-question countdown timer in seconds (`0` disables timer by default; host can adjust in lobby). |
+| `JOIN_PASSWORD` | *(empty — open)* | Optional password players must enter on the join screen along with their name and room code. Separate from `HOST_PASSWORD`. |
+| `QUESTIONS_PATH` | `app/questions.sample.json` | Path to a single `.json` file, a directory containing `.json` files (e.g. `/data/questions/`), or a comma-separated list of files/directories. |
+| `SAMPLE_QUESTION_ID` | *(empty — built-in fake sample)* | Optional question ID from the loaded pool to display on the home/join screen as the format preview (answer hidden, excluded from play). |
+| `QUESTION_TIMER_SECONDS` | `3` | Default per-question answer window in seconds, starting after voice reading finishes (`0` disables timer; host can adjust in lobby). |
 | `SCORE_MAX` | `1000` | Points awarded to the 1st correct lock-in. |
 | `SCORE_STEP` | `50` | Point decrease for each subsequent correct lock-in. |
 | `SCORE_MIN` | `200` | Minimum points floor for any correct answer. |
+| `ELEVENLABS_API_KEY` | *(empty — browser fallback)* | Optional server-side ElevenLabs API key for voice reading. Never exposed to browsers. Falls back to `speechSynthesis` or skips straight to timer on failure/timeout. |
+| `ELEVENLABS_VOICE_ID` | `JBFqnCBsd6RMkjVDRZzb` | Optional ElevenLabs voice ID (defaults to ElevenLabs "George", warm narrator voice). |
+| `ELEVENLABS_MODEL_ID` | `eleven_turbo_v2_5` | Optional ElevenLabs TTS model ID (low-latency default). |
 | `APP_VERSION` | `dev` | Version displayed in `/healthz` and the UI footer (baked into Docker images at release time). |
 
 ### Scoring Rules
 
-- **Trivia (`"choice"`)**: Players who pick `answer` score by their lock-in order among correct players: `max(SCORE_MIN, SCORE_MAX - (correctRank - 1) * SCORE_STEP)`. Wrong or unanswered = `0` (wrong answers do not consume a correct rank slot).
+- **Trivia (`"choice"`)**: Players who pick `answer` score by their lock-in order among correct players (measured once the answer timer starts): `max(SCORE_MIN, SCORE_MAX - (correctRank - 1) * SCORE_STEP)`. Wrong or unanswered = `0` (wrong answers do not consume a correct rank slot).
 - **Most Likely To (`"vote"`)**: The choice(s) with the most votes become the winning answer(s). If there is a tie for most votes, all tied top choices win. Players who picked a winning choice score by lock-in order among winning players.
+- **End-of-game ties**: If two or more players tie for 1st place at the end, the podium celebrates all tied leaders as **Co-Winners**.
 
 ## Question File Schema
 
@@ -84,7 +94,7 @@ Each question file must be a JSON array of objects:
 ```json
 [
   {
-    "id": "q1",
+    "id": "k01",
     "type": "choice",
     "prompt": "Who said 'I accidentally deployed tinsel straight to production'?",
     "choices": ["Elf A", "Reindeer B", "Snowman C", "Gingerbread D", "Mrs. Claus", "Frosty"],
@@ -92,7 +102,7 @@ Each question file must be a JSON array of objects:
     "reveal_note": "Optional fun backstory shown on reveal."
   },
   {
-    "id": "q2",
+    "id": "n01",
     "type": "vote",
     "prompt": "Most likely to accidentally reply-all to the whole company?",
     "choices": ["Elf A", "Reindeer B", "Snowman C", "Gingerbread D", "Sugarplum E", "Frosty"],
@@ -122,18 +132,7 @@ Validation rules (enforced on startup and on host UI upload/paste):
 
 ### Loading Private Questions on Kubernetes
 
-Keep real questions out of Git and mount them from a Kubernetes `Secret` (single file or multiple banks in a directory):
-
-```bash
-# Multiple question banks in a directory (each *.json key becomes a bank in the lobby)
-kubectl create secret generic party-questions \
-  --from-file=slack-quotes.json=./slack-quotes.private.json \
-  --from-file=most-likely.json=./most-likely.private.json \
-  --from-file=holiday-trivia.json=./holiday-trivia.private.json \
-  -n party-game
-```
-
-Mount the Secret as a directory and point `QUESTIONS_PATH` at it:
+Keep real questions out of Git and mount them from a Kubernetes `ConfigMap` or `Secret` at `/data/questions/`:
 
 ```yaml
 env:
@@ -142,21 +141,30 @@ env:
   - name: HOST_PASSWORD
     valueFrom:
       secretKeyRef:
-        name: party-game-auth
+        name: party-game-secrets
         key: host-password
+  - name: JOIN_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: party-game-secrets
+        key: join-password
+  - name: ELEVENLABS_API_KEY
+    valueFrom:
+      secretKeyRef:
+        name: party-game-secrets
+        key: elevenlabs-api-key
+        optional: true
   - name: QUESTIONS_PATH
-    value: "/etc/questions"
+    value: "/data/questions"
 volumeMounts:
   - name: questions
-    mountPath: /etc/questions
+    mountPath: /data/questions
     readOnly: true
 volumes:
   - name: questions
-    secret:
-      secretName: party-questions
+    configMap:
+      name: party-questions
 ```
-
-You can also upload or paste a JSON bank directly in the Host lobby UI before clicking **Start Game** (stored in memory only).
 
 ## Testing & Load Testing
 
@@ -166,18 +174,16 @@ npm run typecheck
 npm test
 ```
 
-### Load Test (~30 Simulated Phones + Mid-Game Reconnects)
+### Load Test (25–30 Simulated Phones + Mid-Game Reconnects)
 
 Start the server (or point at a deployed URL such as `https://game.theshire.club`):
 
 ```bash
 cd app
 npm run load-test -- --url http://localhost:3000 --players 30
-# If HOST_PASSWORD is set:
-npm run load-test -- --url https://game.theshire.club --players 30 --password "$HOST_PASSWORD"
+# If HOST_PASSWORD and/or JOIN_PASSWORD are set:
+npm run load-test -- --url https://game.theshire.club --players 30 --password "$HOST_PASSWORD" --join-password "$JOIN_PASSWORD"
 ```
-
-The load test creates a room, joins 30 phones, plays through every question with randomized answer delays, drops & reconnects 40% of phones mid-game (verifying score preservation), and reports errors and total duration.
 
 ## Release Process
 

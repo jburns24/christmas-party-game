@@ -4,16 +4,33 @@ import { WebSocketServer } from "ws";
 import { loadConfig } from "./config.js";
 import { loadInitialQuestionBanks } from "./questionsLoader.js";
 import { RoomManager } from "./roomManager.js";
+import { resolveSampleQuestion } from "./sampleQuestion.js";
+import { TtsService } from "./ttsService.js";
 import { HostAuthService, WsHub } from "./wsHandler.js";
 import { createHttpApp } from "./app.js";
 
 export function startServer() {
   const config = loadConfig();
   const loaded = loadInitialQuestionBanks(config.questionsPath);
+  const resolvedSample = resolveSampleQuestion(loaded.banks, config.sampleQuestionId);
+
+  const ttsService = new TtsService({
+    apiKey: config.elevenLabsApiKey,
+    voiceId: config.elevenLabsVoiceId,
+    modelId: config.elevenLabsModelId,
+  });
 
   const totalQuestions = loaded.banks.reduce((sum, b) => sum + b.questions.length, 0);
   console.log(
     `[startup] Loaded ${loaded.banks.length} question bank(s) (${totalQuestions} total questions, source=${loaded.source})`,
+  );
+  if (resolvedSample.excludedQuestionId) {
+    console.log(
+      `[startup] Home sample question set to "${resolvedSample.excludedQuestionId}" (excluded from play)`,
+    );
+  }
+  console.log(
+    `[startup] Voice TTS: ${ttsService.isConfigured() ? `ElevenLabs (voice=${config.elevenLabsVoiceId}, model=${config.elevenLabsModelId})` : "browser speechSynthesis fallback (ELEVENLABS_API_KEY unset)"}`,
   );
 
   let wsHub: WsHub | null = null;
@@ -22,6 +39,9 @@ export function startServer() {
     defaultQuestionSource: loaded.source,
     defaultTimerSeconds: config.defaultTimerSeconds,
     scoring: config.scoring,
+    joinPassword: config.joinPassword,
+    excludedQuestionId: resolvedSample.excludedQuestionId,
+    ttsService,
     onRoomUpdated: (roomCode) => {
       wsHub?.broadcastRoomState(roomCode);
     },
@@ -30,7 +50,7 @@ export function startServer() {
   const hostAuth = new HostAuthService(config.hostPassword);
   wsHub = new WsHub(roomManager, hostAuth);
 
-  const app = createHttpApp(config, roomManager, hostAuth);
+  const app = createHttpApp(config, roomManager, hostAuth, resolvedSample.preview, ttsService);
 
   const server = serve(
     {
@@ -43,7 +63,7 @@ export function startServer() {
         `[startup] Christmas Party Trivia v${config.appVersion} listening on http://0.0.0.0:${info.port}`,
       );
       console.log(
-        `[startup] Host auth: ${hostAuth.isAuthRequired() ? "ENABLED (HOST_PASSWORD set)" : "OPEN (no HOST_PASSWORD set)"}`,
+        `[startup] Host auth: ${hostAuth.isAuthRequired() ? "ENABLED" : "OPEN"} | Join password: ${config.joinPassword.length > 0 ? "ENABLED" : "OPEN"} | Default timer: ${config.defaultTimerSeconds}s`,
       );
     },
   ) as Server;

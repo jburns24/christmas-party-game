@@ -186,7 +186,11 @@ export class WsHub {
       return;
     }
 
-    if (parsed === null || typeof parsed !== "object" || typeof (parsed as Record<string, unknown>)["type"] !== "string") {
+    if (
+      parsed === null ||
+      typeof parsed !== "object" ||
+      typeof (parsed as Record<string, unknown>)["type"] !== "string"
+    ) {
       this.sendError(session.ws, "INVALID_MESSAGE", "Message must be a JSON object with a type field.");
       return;
     }
@@ -243,6 +247,13 @@ export class WsHub {
           return;
         }
 
+        case "host:reading_done": {
+          const roomCode = this.requireHostRoom(session);
+          this.roomManager.finishReading(roomCode, msg.questionId);
+          this.broadcastRoomState(roomCode);
+          return;
+        }
+
         case "host:reveal": {
           const roomCode = this.requireHostRoom(session);
           this.roomManager.revealQuestion(roomCode);
@@ -278,6 +289,13 @@ export class WsHub {
           return;
         }
 
+        case "host:set_voice": {
+          const roomCode = this.requireHostRoom(session);
+          this.roomManager.setVoiceEnabled(roomCode, msg.enabled);
+          this.broadcastRoomState(roomCode);
+          return;
+        }
+
         case "host:set_questions": {
           const roomCode = this.requireHostRoom(session);
           const result = parseAndValidateQuestions(msg.rawJson);
@@ -299,7 +317,6 @@ export class WsHub {
           const roomCode = this.requireHostRoom(session);
           this.roomManager.setBankSelection(roomCode, {
             selectedBankIds: Array.isArray(msg.selectedBankIds) ? msg.selectedBankIds : [],
-            shuffle: Boolean(msg.shuffle),
             questionLimit: typeof msg.questionLimit === "number" ? msg.questionLimit : 0,
           });
           this.broadcastRoomState(roomCode);
@@ -323,6 +340,7 @@ export class WsHub {
             msg.roomCode,
             msg.name,
             msg.playerId,
+            msg.joinPassword,
           );
           session.role = "player";
           session.roomCode = room.code;
