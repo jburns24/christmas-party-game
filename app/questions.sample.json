@@ -1,0 +1,66 @@
+[
+  {
+    "id": "q1",
+    "type": "choice",
+    "prompt": "Who famously said in the workshop chat: 'I accidentally deployed tinsel straight to production'?",
+    "choices": ["Elf A", "Reindeer B", "Snowman C", "Gingerbread D", "Mrs. Claus", "Frosty"],
+    "answer": "Elf A",
+    "reveal_note": "Elf A pushed the glitter-cannon hotfix at 4:59 PM on Christmas Eve. Zero regrets."
+  },
+  {
+    "id": "q2",
+    "type": "vote",
+    "prompt": "Most likely to accidentally reply-all to the entire North Pole mailing list?",
+    "choices": ["Elf A", "Reindeer B", "Snowman C", "Gingerbread D", "Sugarplum E", "Frosty"],
+    "answer": null,
+    "reveal_note": "Whoever gets the most votes wins the unofficial Golden Reply-All Bell."
+  },
+  {
+    "id": "q3",
+    "type": "choice",
+    "prompt": "Which holiday movie features the line 'The best way to spread Christmas cheer is singing loud for all to hear'?",
+    "choices": ["Home Alone", "Elf", "The Polar Express", "The Santa Clause", "Klaus", "Jingle All the Way"],
+    "answer": "Elf",
+    "reveal_note": "Buddy the Elf (2003) — still undefeated in office holiday movie brackets."
+  },
+  {
+    "id": "q4",
+    "type": "choice",
+    "prompt": "Who started the legendary 87-reply thread debating whether Die Hard is a Christmas movie?",
+    "choices": ["Reindeer B", "Mrs. Claus", "Frosty", "Sugarplum E", "Elf A", "Snowman C"],
+    "answer": "Reindeer B",
+    "reveal_note": "Reindeer B posted a single 'Yippee-ki-yay' GIF and walked away from the keyboard for three hours."
+  },
+  {
+    "id": "q5",
+    "type": "vote",
+    "prompt": "Most likely to show up to the holiday party in the loudest light-up sweater?",
+    "choices": ["Elf A", "Reindeer B", "Snowman C", "Gingerbread D", "Sugarplum E", "Nutcracker F"],
+    "answer": null,
+    "reveal_note": "Bonus points in our hearts if it plays Jingle Bells on a loop."
+  },
+  {
+    "id": "q6",
+    "type": "choice",
+    "prompt": "In 'The Twelve Days of Christmas', how many total gifts are given across all twelve days?",
+    "choices": ["78", "144", "256", "364", "365", "412"],
+    "answer": "364",
+    "reveal_note": "1 + 3 + 6 + 10 + 15 + 21 + 28 + 36 + 45 + 55 + 66 + 78 = 364 gifts!"
+  },
+  {
+    "id": "q7",
+    "type": "choice",
+    "prompt": "Which reindeer's name means 'thunder' in German?",
+    "choices": ["Blitzen", "Donner", "Comet", "Vixen", "Cupid", "Prancer"],
+    "answer": "Donner",
+    "reveal_note": "Donner = thunder, Blitzen = lightning. Originally written as 'Dunder and Blixem' in 1823."
+  },
+  {
+    "id": "q8",
+    "type": "vote",
+    "prompt": "Most likely to finish an entire tin of peppermint bark before the first trivia question ends?",
+    "choices": ["Elf A", "Reindeer B", "Snowman C", "Gingerbread D", "Frosty", "Nutcracker F"],
+    "answer": null,
+    "reveal_note": "No peppermint bark was harmed in the making of this sample question."
+  }
+]
