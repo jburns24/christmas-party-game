@@ -325,11 +325,14 @@ export class RoomManager {
       throw new RoomError("INVALID_PHASE", "Questions can only be changed while in the lobby.");
     }
     const cleanName = (bankName ?? "").trim() || "Uploaded Questions";
+    const filteredQuestions = this.excludedQuestionId
+      ? questions.filter((q) => q.id !== this.excludedQuestionId)
+      : [...questions];
     const uploadedBank: QuestionBank = {
       id: "uploaded",
       name: cleanName,
       source: "uploaded",
-      questions: [...questions],
+      questions: filteredQuestions,
     };
 
     const existingIdx = room.banks.findIndex((b) => b.id === "uploaded");
@@ -734,7 +737,10 @@ export class RoomManager {
               isTieVote: room.reveal.isTieVote,
             }
           : null,
-      podium: room.phase === "podium" ? scoreboard.slice(0, 3) : [],
+      podium:
+        room.phase === "podium"
+          ? scoreboard.filter((entry, idx) => idx < 3 || entry.rank === 1)
+          : [],
       podiumCoWinners,
     };
   }

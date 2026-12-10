@@ -1,3 +1,5 @@
+import crypto from "node:crypto";
+
 export interface TtsServiceOptions {
   apiKey: string;
   voiceId: string;
@@ -30,8 +32,20 @@ export class TtsService {
     return this.apiKey.length > 0;
   }
 
-  getCachedAudio(questionId: string): Buffer | undefined {
-    return this.cache.get(questionId);
+  private cacheKey(questionId: string, promptText: string): string {
+    const hash = crypto.createHash("sha256").update(promptText).digest("hex").slice(0, 12);
+    return `${questionId}:${hash}`;
+  }
+
+  getCachedAudio(questionId: string, promptText?: string): Buffer | undefined {
+    if (promptText !== undefined) {
+      return this.cache.get(this.cacheKey(questionId, promptText));
+    }
+    const prefix = `${questionId}:`;
+    for (const [key, buf] of this.cache.entries()) {
+      if (key.startsWith(prefix)) return buf;
+    }
+    return undefined;
   }
 
   /**
@@ -40,12 +54,13 @@ export class TtsService {
    */
   prefetch(questionId: string, promptText: string): void {
     if (!this.isConfigured()) return;
-    if (this.cache.has(questionId) || this.inflight.has(questionId)) return;
+    const key = this.cacheKey(questionId, promptText);
+    if (this.cache.has(key) || this.inflight.has(key)) return;
     void this.getOrSynthesize(questionId, promptText).catch(() => null);
   }
 
   /**
-   * Return cached MP3 audio for `questionId`, or synthesize via ElevenLabs TTS API.
+   * Return cached MP3 audio for `(questionId, promptText)`, or synthesize via ElevenLabs TTS API.
    * Returns `null` if ElevenLabs is unconfigured, times out, or fails so the host can fall back cleanly.
    */
   async getOrSynthesize(questionId: string, promptText: string): Promise<Buffer | null> {
@@ -53,24 +68,25 @@ export class TtsService {
       return null;
     }
 
-    const cached = this.cache.get(questionId);
+    const key = this.cacheKey(questionId, promptText);
+    const cached = this.cache.get(key);
     if (cached) {
       return cached;
     }
 
-    const existing = this.inflight.get(questionId);
+    const existing = this.inflight.get(key);
     if (existing) {
       return existing;
     }
 
-    const promise = this.synthesize(questionId, promptText).finally(() => {
-      this.inflight.delete(questionId);
+    const promise = this.synthesize(key, questionId, promptText).finally(() => {
+      this.inflight.delete(key);
     });
-    this.inflight.set(questionId, promise);
+    this.inflight.set(key, promise);
     return promise;
   }
 
-  private async synthesize(questionId: string, text: string): Promise<Buffer | null> {
+  private async synthesize(key: string, questionId: string, text: string): Promise<Buffer | null> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
@@ -108,7 +124,7 @@ export class TtsService {
           this.cache.delete(oldestKey);
         }
       }
-      this.cache.set(questionId, buffer);
+      this.cache.set(key, buffer);
       return buffer;
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
@@ -126,7 +142,7 @@ export class TtsService {
  */
 export function estimateReadingCapMs(prompt: string): number {
   const words = prompt.trim().split(/\s+/).filter((w) => w.length > 0).length;
-  // ~2.2 words/sec (~132 WPM) + 4s network/playback cushion, clamped to [5s, 25s]
-  const rawMs = Math.ceil((words / 2.2) * 1000) + 4_000;
-  return Math.max(5_000, Math.min(25_000, rawMs));
+  // ~2.2 words/sec (~132 WPM) + 10s synthesis/playback cushion, clamped to [8s, 45s]
+  const rawMs = Math.ceil((words / 2.2) * 1000) + 10_000;
+  return Math.max(8_000, Math.min(45_000, rawMs));
 }

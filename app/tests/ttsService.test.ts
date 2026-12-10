@@ -68,8 +68,8 @@ describe("TtsService", () => {
     expect(await tts.getOrSynthesize("q99", "Failing prompt")).toBeNull();
   });
 
-  it("clamps estimateReadingCapMs between 5s and 25s", () => {
-    expect(estimateReadingCapMs("Hi")).toBeGreaterThanOrEqual(5_000);
-    expect(estimateReadingCapMs("word ".repeat(200))).toBeLessThanOrEqual(25_000);
+  it("clamps estimateReadingCapMs between 8s and 45s", () => {
+    expect(estimateReadingCapMs("Hi")).toBeGreaterThanOrEqual(8_000);
+    expect(estimateReadingCapMs("word ".repeat(200))).toBeLessThanOrEqual(45_000);
   });
 });

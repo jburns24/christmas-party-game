@@ -159,6 +159,9 @@ export const PhoneView: React.FC = () => {
               setPendingChoice(null);
               return;
             }
+            if (msg.code === "JOIN_PASSWORD_INVALID") {
+              setPublicConfig((prev) => ({ ...prev, joinPasswordRequired: true }));
+            }
             if (msg.code === "ROOM_NOT_FOUND") {
               activeSessionRef.current = null;
               savePlayerSession(null);
@@ -535,7 +538,7 @@ export const PhoneView: React.FC = () => {
           <div className="card phone-status-card">
             <div className="big-festive-icon">★</div>
             <div className="eyebrow">
-              {playerState.podiumCoWinners
+              {playerState.podiumCoWinners && playerState.rank === 1
                 ? "Tied for First — Co-Winners!"
                 : "Game Over — Happy Holidays!"}
             </div>

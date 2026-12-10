@@ -79,7 +79,7 @@ export function createHttpApp(
 
     const roomCode = c.req.param("roomCode");
     const questionId = c.req.param("questionId");
-    const hostToken = c.req.query("token") ?? c.req.header("x-host-token") ?? "";
+    const hostToken = c.req.header("x-host-token") ?? "";
 
     try {
       roomManager.verifyHost(roomCode, hostToken);

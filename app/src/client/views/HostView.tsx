@@ -156,8 +156,11 @@ export const HostView: React.FC = () => {
 
       try {
         setVoiceModeLabel("Reading aloud (ElevenLabs voice)...");
-        const url = `/api/rooms/${encodeURIComponent(roomCode)}/tts/${encodeURIComponent(question.id)}?token=${encodeURIComponent(token)}`;
-        const res = await fetch(url, { signal: abortController.signal });
+        const url = `/api/rooms/${encodeURIComponent(roomCode)}/tts/${encodeURIComponent(question.id)}`;
+        const res = await fetch(url, {
+          headers: { "x-host-token": token },
+          signal: abortController.signal,
+        });
         if (cancelled) return;
         if (!res.ok) {
           speakWithBrowserFallback();
@@ -680,7 +683,10 @@ export const HostView: React.FC = () => {
                     <span className="reading-pulse" aria-hidden="true" />
                     <span>{voiceModeLabel}</span>
                     <span className="reading-sub">
-                      Phones unlock when reading finishes ({roomState.timerSeconds}s answer window)
+                      Phones unlock when reading finishes{" "}
+                      {roomState.timerSeconds > 0
+                        ? `(${roomState.timerSeconds}s answer window)`
+                        : "(untimed)"}
                     </span>
                   </div>
                 ) : (
@@ -945,28 +951,35 @@ export const HostView: React.FC = () => {
             </div>
 
             <div className="podium-columns">
-              {[1, 0, 2].map((idx) => {
-                const entry = roomState.scoreboard[idx];
-                if (!entry) return null;
-                const displayRank = entry.rank;
-                const pedestalStyle = Math.min(3, displayRank);
-                const medalLabel =
-                  displayRank === 1
-                    ? roomState.podiumCoWinners
-                      ? "★ Co-Winner (1st)"
-                      : "★ 1st"
-                    : displayRank === 2
-                      ? "✦ 2nd"
-                      : `◆ ${displayRank}rd`;
-                return (
-                  <div key={entry.playerId} className={`podium-col podium-place-${pedestalStyle}`}>
-                    <div className="podium-medal">{medalLabel}</div>
-                    <div className="podium-player-name">{entry.playerName}</div>
-                    <div className="podium-player-score">{entry.score.toLocaleString()} pts</div>
-                    <div className="podium-pedestal">{displayRank}</div>
-                  </div>
-                );
-              })}
+              {(() => {
+                const rankOneCount = roomState.scoreboard.filter((e) => e.rank === 1).length;
+                const podiumEntries =
+                  rankOneCount > 3
+                    ? roomState.scoreboard.filter((e) => e.rank === 1)
+                    : [1, 0, 2]
+                        .map((i) => roomState.scoreboard[i])
+                        .filter((e): e is NonNullable<typeof e> => e !== undefined);
+                return podiumEntries.map((entry) => {
+                  const displayRank = entry.rank;
+                  const pedestalStyle = Math.min(3, displayRank);
+                  const medalLabel =
+                    displayRank === 1
+                      ? roomState.podiumCoWinners
+                        ? "★ Co-Winner (1st)"
+                        : "★ 1st"
+                      : displayRank === 2
+                        ? "✦ 2nd"
+                        : `◆ ${displayRank}rd`;
+                  return (
+                    <div key={entry.playerId} className={`podium-col podium-place-${pedestalStyle}`}>
+                      <div className="podium-medal">{medalLabel}</div>
+                      <div className="podium-player-name">{entry.playerName}</div>
+                      <div className="podium-player-score">{entry.score.toLocaleString()} pts</div>
+                      <div className="podium-pedestal">{displayRank}</div>
+                    </div>
+                  );
+                });
+              })()}
             </div>
 
             {roomState.scoreboard.length > 3 && (
