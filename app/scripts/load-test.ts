@@ -5,6 +5,7 @@ interface LoadTestOptions {
   baseUrl: string;
   players: number;
   hostPassword: string;
+  joinPassword: string;
   reconnectRatio: number;
 }
 
@@ -13,6 +14,7 @@ function parseArgs(): LoadTestOptions {
   let baseUrl = process.env["TARGET_URL"] ?? "http://localhost:3000";
   let players = Number.parseInt(process.env["LOAD_TEST_PLAYERS"] ?? "30", 10);
   let hostPassword = process.env["HOST_PASSWORD"] ?? "";
+  let joinPassword = process.env["JOIN_PASSWORD"] ?? "";
   let reconnectRatio = 0.4;
 
   for (let i = 0; i < args.length; i++) {
@@ -27,6 +29,9 @@ function parseArgs(): LoadTestOptions {
     } else if ((arg === "--password" || arg === "-k") && next) {
       hostPassword = next;
       i++;
+    } else if ((arg === "--join-password" || arg === "-j") && next) {
+      joinPassword = next;
+      i++;
     } else if (arg === "--reconnect-ratio" && next) {
       reconnectRatio = Number.parseFloat(next);
       i++;
@@ -37,6 +42,7 @@ function parseArgs(): LoadTestOptions {
     baseUrl: baseUrl.replace(/\/+$/, ""),
     players: Number.isFinite(players) && players > 0 ? players : 30,
     hostPassword,
+    joinPassword,
     reconnectRatio,
   };
 }
@@ -94,7 +100,10 @@ async function runLoadTest(): Promise<void> {
   console.log(`[load-test] /healthz OK (version=${healthJson.version})`);
 
   const configRes = await fetch(`${opts.baseUrl}/api/config`);
-  const configJson = (await configRes.json()) as { hostAuthRequired: boolean };
+  const configJson = (await configRes.json()) as {
+    hostAuthRequired: boolean;
+    joinPasswordRequired: boolean;
+  };
 
   let authToken: string | undefined;
   if (configJson.hostAuthRequired) {
@@ -111,6 +120,10 @@ async function runLoadTest(): Promise<void> {
     }
     const loginJson = (await loginRes.json()) as { token: string };
     authToken = loginJson.token;
+  }
+
+  if (configJson.joinPasswordRequired && !opts.joinPassword) {
+    throw new Error("Server requires JOIN_PASSWORD. Pass --join-password <pw> or set JOIN_PASSWORD.");
   }
 
   // 2. Connect Host and create room
@@ -141,8 +154,8 @@ async function runLoadTest(): Promise<void> {
   await waitForHostRoom;
   console.log(`[load-test] Room created: ${roomCode} (${hostState!.questionCount} questions)`);
 
-  // Disable timer for deterministic fast load test
-  sendMsg(hostWs, { type: "host:set_timer", timerSeconds: 0 });
+  // Set 5s answer window so all 30 simulated phones have plenty of time while still exercising the timer
+  sendMsg(hostWs, { type: "host:set_timer", timerSeconds: 5 });
   await sleep(100);
 
   // 3. Connect N simulated phones
@@ -188,14 +201,19 @@ async function runLoadTest(): Promise<void> {
           clearTimeout(timer);
           resolve();
         });
-        sendMsg(ws, { type: "player:join", roomCode, name: p.name });
+        sendMsg(ws, {
+          type: "player:join",
+          roomCode,
+          name: p.name,
+          joinPassword: opts.joinPassword || undefined,
+        });
       });
     }),
   );
 
   console.log(`[load-test] All ${players.length} phones joined room ${roomCode}`);
 
-  // 4. Start game and play through every question
+  // 4. Start game and play through every question (reading -> host:reading_done -> question -> reveal -> scoreboard)
   const totalQuestions = hostState!.questionCount;
   const midpointQuestion = Math.floor(totalQuestions / 2);
 
@@ -205,23 +223,36 @@ async function runLoadTest(): Promise<void> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if (predicate()) return;
-      await sleep(30);
+      await sleep(25);
     }
     throw new Error(`Timed out waiting for: ${label}`);
   };
 
   for (let qIdx = 0; qIdx < totalQuestions; qIdx++) {
+    // Wait for reading phase, then signal reading_done (simulating finished TTS playback)
+    await waitUntil(
+      () =>
+        (hostState?.phase === "reading" || hostState?.phase === "question") &&
+        hostState.currentQuestionIndex === qIdx,
+      `question ${qIdx + 1} reading`,
+    );
+
+    if (hostState!.phase === "reading") {
+      await sleep(80);
+      sendMsg(hostWs, { type: "host:reading_done", questionId: hostState!.currentQuestion?.id });
+    }
+
     await waitUntil(
       () => hostState?.phase === "question" && hostState.currentQuestionIndex === qIdx,
-      `question ${qIdx + 1} start`,
+      `question ${qIdx + 1} answering`,
     );
 
     const activeQ = hostState!.currentQuestion!;
     console.log(
-      `[load-test] Q${qIdx + 1}/${totalQuestions} (${activeQ.type}, ${activeQ.choices.length} choices): ${activeQ.prompt.slice(0, 60)}...`,
+      `[load-test] Q${qIdx + 1}/${totalQuestions} (${activeQ.type}, ${activeQ.choices.length} choices): ${activeQ.prompt.slice(0, 56)}...`,
     );
 
-    // Mid-game reconnect storm: drop & rejoin ~40% of phones!
+    // Mid-game reconnect storm: drop & rejoin ~40% of phones
     if (qIdx === midpointQuestion) {
       const toReconnect = players.slice(0, Math.max(1, Math.floor(players.length * opts.reconnectRatio)));
       console.log(`[load-test] Simulating mid-game sleep/reconnect for ${toReconnect.length} phones...`);
@@ -229,7 +260,7 @@ async function runLoadTest(): Promise<void> {
         toReconnect.map(async (p) => {
           const prevScore = p.state?.score ?? 0;
           p.ws.close();
-          await sleep(80 + Math.floor(Math.random() * 180));
+          await sleep(60 + Math.floor(Math.random() * 140));
           const freshWs = await openWs(wsUrl);
           await new Promise<void>((resolve, reject) => {
             const timer = setTimeout(() => reject(new Error(`Reconnect timeout for ${p.name}`)), 10_000);
@@ -259,10 +290,10 @@ async function runLoadTest(): Promise<void> {
       console.log(`[load-test] All ${totalReconnects} phones reconnected with scores restored!`);
     }
 
-    // Every phone answers with a random realistic delay (50ms..700ms)
+    // Every phone answers with a random delay (30ms..500ms)
     await Promise.all(
       players.map(async (p) => {
-        const delayMs = 40 + Math.floor(Math.random() * 650);
+        const delayMs = 30 + Math.floor(Math.random() * 470);
         await sleep(delayMs);
         const pick = activeQ.choices[Math.floor(Math.random() * activeQ.choices.length)]!;
         sendMsg(p.ws, { type: "player:lock_in", choice: pick });
@@ -271,7 +302,6 @@ async function runLoadTest(): Promise<void> {
       }),
     );
 
-    // Wait until host sees all players locked in
     await waitUntil(
       () => hostState?.lockedInCount === players.length,
       `all ${players.length} locked in on Q${qIdx + 1}`,
@@ -309,7 +339,6 @@ async function runLoadTest(): Promise<void> {
     `Top 3 podium:       ${top3.map((e) => `#${e.rank} ${e.playerName} (${e.score} pts)`).join(" | ")}`,
   );
 
-  // Clean up sockets
   hostWs.close();
   for (const p of players) {
     p.ws.close();

@@ -4,8 +4,11 @@ import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
 import QRCode from "qrcode";
+import type { SampleQuestionPreview } from "../shared/types.js";
 import type { AppConfig } from "./config.js";
+import { RoomError } from "./roomManager.js";
 import type { RoomManager } from "./roomManager.js";
+import type { TtsService } from "./ttsService.js";
 import type { HostAuthService } from "./wsHandler.js";
 
 function resolvePublicDir(): string {
@@ -26,6 +29,8 @@ export function createHttpApp(
   config: AppConfig,
   roomManager: RoomManager,
   hostAuth: HostAuthService,
+  sampleQuestion: SampleQuestionPreview,
+  ttsService: TtsService,
 ): Hono {
   const app = new Hono();
   const startedAt = Date.now();
@@ -42,9 +47,12 @@ export function createHttpApp(
   app.get("/api/config", (c) => {
     return c.json({
       hostAuthRequired: hostAuth.isAuthRequired(),
+      joinPasswordRequired: config.joinPassword.length > 0,
+      ttsConfigured: ttsService.isConfigured(),
       version: config.appVersion,
       defaultTimerSeconds: config.defaultTimerSeconds,
       scoring: config.scoring,
+      sampleQuestion,
     });
   });
 
@@ -62,6 +70,40 @@ export function createHttpApp(
       return c.json({ error: "Incorrect host password." }, 401);
     }
     return c.json({ token });
+  });
+
+  app.get("/api/rooms/:roomCode/tts/:questionId", async (c) => {
+    if (!ttsService.isConfigured()) {
+      return c.json({ error: "TTS is not configured." }, 404);
+    }
+
+    const roomCode = c.req.param("roomCode");
+    const questionId = c.req.param("questionId");
+    const hostToken = c.req.header("x-host-token") ?? "";
+
+    try {
+      roomManager.verifyHost(roomCode, hostToken);
+    } catch (err) {
+      if (err instanceof RoomError) {
+        return c.json({ error: err.message }, err.code === "ROOM_NOT_FOUND" ? 404 : 401);
+      }
+      return c.json({ error: "Unauthorized." }, 401);
+    }
+
+    const question = roomManager.getQuestionByIdInRoom(roomCode, questionId);
+    if (!question) {
+      return c.json({ error: "Question not found." }, 404);
+    }
+
+    const audio = await ttsService.getOrSynthesize(question.id, question.prompt);
+    if (!audio) {
+      return c.json({ error: "TTS synthesis unavailable." }, 503);
+    }
+
+    return c.body(new Uint8Array(audio), 200, {
+      "Content-Type": "audio/mpeg",
+      "Cache-Control": "private, max-age=3600",
+    });
   });
 
   app.get("/api/qr", async (c) => {

@@ -17,6 +17,8 @@ import type {
 import { scoreQuestion } from "../shared/scoring.js";
 import type { LockInSubmission } from "../shared/scoring.js";
 import type { QuestionBank } from "./questionsLoader.js";
+import { estimateReadingCapMs } from "./ttsService.js";
+import type { TtsService } from "./ttsService.js";
 
 // Omit easily confused letters (I, O) for readability from across a room
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -46,8 +48,12 @@ export interface RoomRecord {
   lockIns: Map<string, LockInSubmission>;
   lockInCounter: number;
   timerSeconds: number;
+  voiceEnabled: boolean;
   questionEndsAt: number | null;
+  answeringStartedAt: number | null;
   timerHandle: ReturnType<typeof setTimeout> | null;
+  readingCapEndsAt: number | null;
+  readingTimerHandle: ReturnType<typeof setTimeout> | null;
   reveal: RevealData | null;
   createdAt: number;
   lastActivityAt: number;
@@ -58,6 +64,11 @@ export interface RoomManagerOptions {
   defaultQuestionSource: QuestionSource;
   defaultTimerSeconds: number;
   scoring: ScoringConfig;
+  joinPassword?: string;
+  excludedQuestionId?: string | null;
+  ttsService?: TtsService;
+  /** Optional override for deterministic unit tests */
+  readingCapMsOverride?: number;
   onRoomUpdated?: (roomCode: string) => void;
 }
 
@@ -69,10 +80,12 @@ export class RoomError extends Error {
   }
 }
 
-function cloneBanks(banks: readonly QuestionBank[]): QuestionBank[] {
+function cloneBanks(banks: readonly QuestionBank[], excludedQuestionId: string | null): QuestionBank[] {
   return banks.map((b) => ({
     ...b,
-    questions: [...b.questions],
+    questions: excludedQuestionId
+      ? b.questions.filter((q) => q.id !== excludedQuestionId)
+      : [...b.questions],
   }));
 }
 
@@ -104,19 +117,34 @@ function computeEffectiveSource(banks: readonly QuestionBank[], selectedBankIds:
   return "sample";
 }
 
+function timingSafeMatch(expected: string, actual: string): boolean {
+  const a = Buffer.from(expected);
+  const b = Buffer.from(actual);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 export class RoomManager {
   private readonly rooms = new Map<string, RoomRecord>();
   private readonly defaultBanks: QuestionBank[];
   private readonly defaultQuestionSource: QuestionSource;
   private readonly defaultTimerSeconds: number;
   private readonly scoring: ScoringConfig;
+  private readonly joinPassword: string;
+  private readonly excludedQuestionId: string | null;
+  private readonly ttsService?: TtsService;
+  private readonly readingCapMsOverride?: number;
   private readonly onRoomUpdated?: (roomCode: string) => void;
 
   constructor(options: RoomManagerOptions) {
-    this.defaultBanks = cloneBanks(options.defaultBanks);
+    this.excludedQuestionId = options.excludedQuestionId ?? null;
+    this.defaultBanks = cloneBanks(options.defaultBanks, this.excludedQuestionId);
     this.defaultQuestionSource = options.defaultQuestionSource;
     this.defaultTimerSeconds = options.defaultTimerSeconds;
     this.scoring = options.scoring;
+    this.joinPassword = (options.joinPassword ?? "").trim();
+    this.ttsService = options.ttsService;
+    this.readingCapMsOverride = options.readingCapMsOverride;
     this.onRoomUpdated = options.onRoomUpdated;
   }
 
@@ -138,7 +166,7 @@ export class RoomManager {
     const code = this.generateRoomCode();
     const hostToken = crypto.randomBytes(24).toString("hex");
     const now = Date.now();
-    const banks = cloneBanks(this.defaultBanks);
+    const banks = cloneBanks(this.defaultBanks, null);
     const selectedBankIds = banks.map((b) => b.id);
     const initialQuestions = collectSelectedQuestions(banks, selectedBankIds);
 
@@ -150,8 +178,7 @@ export class RoomManager {
       banks,
       bankSelection: {
         selectedBankIds,
-        shuffle: false,
-        questionLimit: 0,
+        questionLimit: 0, // 0 = Play All
       },
       questions: initialQuestions,
       questionSource: this.defaultQuestionSource,
@@ -159,8 +186,12 @@ export class RoomManager {
       lockIns: new Map(),
       lockInCounter: 0,
       timerSeconds: this.defaultTimerSeconds,
+      voiceEnabled: true,
       questionEndsAt: null,
+      answeringStartedAt: null,
       timerHandle: null,
+      readingCapEndsAt: null,
+      readingTimerHandle: null,
       reveal: null,
       createdAt: now,
       lastActivityAt: now,
@@ -178,19 +209,30 @@ export class RoomManager {
     if (!room) {
       throw new RoomError("ROOM_NOT_FOUND", `Room "${roomCode}" does not exist.`);
     }
-    const expected = Buffer.from(room.hostToken);
-    const actual = Buffer.from(hostToken);
-    if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+    if (!timingSafeMatch(room.hostToken, hostToken)) {
       throw new RoomError("HOST_UNAUTHORIZED", "Invalid host token for this room.");
     }
     room.lastActivityAt = Date.now();
     return room;
   }
 
+  getQuestionByIdInRoom(roomCode: string, questionId: string): Question | undefined {
+    const room = this.getRoom(roomCode);
+    if (!room) return undefined;
+    const fromDeck = room.questions.find((q) => q.id === questionId);
+    if (fromDeck) return fromDeck;
+    for (const bank of room.banks) {
+      const found = bank.questions.find((q) => q.id === questionId);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
   joinPlayer(
     roomCode: string,
     rawName: string,
     existingPlayerId?: string,
+    providedJoinPassword?: string,
   ): { room: RoomRecord; player: PlayerRecord; rejoined: boolean } {
     const room = this.getRoom(roomCode);
     if (!room) {
@@ -199,12 +241,20 @@ export class RoomManager {
 
     room.lastActivityAt = Date.now();
 
-    // Rejoin by persisted playerId (works in any phase!)
+    // Rejoin by persisted playerId (works in any phase; player already authenticated on initial join)
     if (existingPlayerId) {
       const existing = room.players.get(existingPlayerId);
       if (existing) {
         existing.connected = true;
         return { room, player: existing, rejoined: true };
+      }
+    }
+
+    // Enforce JOIN_PASSWORD when configured
+    if (this.joinPassword.length > 0) {
+      const candidate = (providedJoinPassword ?? "").trim();
+      if (!timingSafeMatch(this.joinPassword, candidate)) {
+        throw new RoomError("JOIN_PASSWORD_INVALID", "Incorrect party password.");
       }
     }
 
@@ -275,11 +325,14 @@ export class RoomManager {
       throw new RoomError("INVALID_PHASE", "Questions can only be changed while in the lobby.");
     }
     const cleanName = (bankName ?? "").trim() || "Uploaded Questions";
+    const filteredQuestions = this.excludedQuestionId
+      ? questions.filter((q) => q.id !== this.excludedQuestionId)
+      : [...questions];
     const uploadedBank: QuestionBank = {
       id: "uploaded",
       name: cleanName,
       source: "uploaded",
-      questions: [...questions],
+      questions: filteredQuestions,
     };
 
     const existingIdx = room.banks.findIndex((b) => b.id === "uploaded");
@@ -289,10 +342,9 @@ export class RoomManager {
       room.banks.push(uploadedBank);
     }
 
-    // Automatically select the newly uploaded bank so the host plays it right away
     room.bankSelection = {
-      ...room.bankSelection,
       selectedBankIds: ["uploaded"],
+      questionLimit: 0,
     };
     this.syncLobbyDeck(room);
     room.lastActivityAt = Date.now();
@@ -311,14 +363,20 @@ export class RoomManager {
       throw new RoomError("NO_BANKS_SELECTED", "Select at least one question bank.");
     }
 
-    const limit = Number.isInteger(selection.questionLimit) && selection.questionLimit >= 0
-      ? selection.questionLimit
-      : 0;
+    const poolSize = collectSelectedQuestions(room.banks, filteredIds).length;
+    if (!Number.isInteger(selection.questionLimit) || selection.questionLimit < 0) {
+      throw new RoomError("INVALID_QUESTION_COUNT", "Question count must be 0 (Play All) or a positive integer.");
+    }
+    if (selection.questionLimit > poolSize) {
+      throw new RoomError(
+        "INVALID_QUESTION_COUNT",
+        `Requested ${selection.questionLimit} questions, but only ${poolSize} are available in the selected bank(s).`,
+      );
+    }
 
     room.bankSelection = {
       selectedBankIds: filteredIds,
-      shuffle: Boolean(selection.shuffle),
-      questionLimit: limit,
+      questionLimit: selection.questionLimit,
     };
     this.syncLobbyDeck(room);
     room.lastActivityAt = Date.now();
@@ -330,10 +388,9 @@ export class RoomManager {
     if (room.phase !== "lobby") {
       throw new RoomError("INVALID_PHASE", "Questions can only be reset while in the lobby.");
     }
-    room.banks = cloneBanks(this.defaultBanks);
+    room.banks = cloneBanks(this.defaultBanks, null);
     room.bankSelection = {
       selectedBankIds: room.banks.map((b) => b.id),
-      shuffle: false,
       questionLimit: 0,
     };
     this.syncLobbyDeck(room);
@@ -351,6 +408,17 @@ export class RoomManager {
     return room;
   }
 
+  setVoiceEnabled(roomCode: string, enabled: boolean): RoomRecord {
+    const room = this.requireRoom(roomCode);
+    room.voiceEnabled = Boolean(enabled);
+    room.lastActivityAt = Date.now();
+    // If host mutes voice mid-reading, immediately unlock answering
+    if (!room.voiceEnabled && room.phase === "reading") {
+      this.beginAnswering(room);
+    }
+    return room;
+  }
+
   startGame(roomCode: string): RoomRecord {
     const room = this.requireRoom(roomCode);
     if (room.phase !== "lobby") {
@@ -362,9 +430,10 @@ export class RoomManager {
       throw new RoomError("NO_QUESTIONS", "Select at least one question bank before starting.");
     }
 
-    const deck = room.bankSelection.shuffle ? shuffleInPlace([...pool]) : [...pool];
+    // Draw randomly without repeats
+    const deck = shuffleInPlace([...pool]);
     const limit = room.bankSelection.questionLimit;
-    room.questions = limit > 0 ? deck.slice(0, limit) : deck;
+    room.questions = limit > 0 ? deck.slice(0, Math.min(limit, deck.length)) : deck;
     room.questionSource = computeEffectiveSource(room.banks, room.bankSelection.selectedBankIds);
 
     for (const player of room.players.values()) {
@@ -372,12 +441,35 @@ export class RoomManager {
       player.lastDelta = 0;
     }
     room.currentQuestionIndex = 0;
+
+    // Prefetch first question's TTS audio right away
+    const firstQ = room.questions[0];
+    if (firstQ && room.voiceEnabled) {
+      this.ttsService?.prefetch(firstQ.id, firstQ.prompt);
+    }
+
     this.beginQuestion(room);
+    return room;
+  }
+
+  finishReading(roomCode: string, questionId?: string): RoomRecord {
+    const room = this.requireRoom(roomCode);
+    if (room.phase !== "reading") {
+      return room;
+    }
+    const activeQ = room.questions[room.currentQuestionIndex];
+    if (questionId && activeQ && activeQ.id !== questionId) {
+      return room;
+    }
+    this.beginAnswering(room);
     return room;
   }
 
   lockInAnswer(roomCode: string, playerId: string, choice: string): { room: RoomRecord; order: number } {
     const room = this.requireRoom(roomCode);
+    if (room.phase === "reading") {
+      throw new RoomError("READING_IN_PROGRESS", "Wait for the question to finish reading before answering.");
+    }
     if (room.phase !== "question") {
       throw new RoomError("NOT_ACCEPTING_ANSWERS", "Answers are not being accepted right now.");
     }
@@ -410,10 +502,10 @@ export class RoomManager {
 
   revealQuestion(roomCode: string): RoomRecord {
     const room = this.requireRoom(roomCode);
-    if (room.phase !== "question") {
+    if (room.phase !== "question" && room.phase !== "reading") {
       return room;
     }
-    this.clearTimer(room);
+    this.clearTimers(room);
 
     const question = room.questions[room.currentQuestionIndex];
     if (!question) {
@@ -441,6 +533,13 @@ export class RoomManager {
     room.reveal = reveal;
     room.phase = "reveal";
     room.lastActivityAt = Date.now();
+
+    // Prefetch the next question's TTS audio while the current reveal is shown
+    const nextQ = room.questions[room.currentQuestionIndex + 1];
+    if (nextQ && room.voiceEnabled) {
+      this.ttsService?.prefetch(nextQ.id, nextQ.prompt);
+    }
+
     return room;
   }
 
@@ -451,6 +550,8 @@ export class RoomManager {
     switch (room.phase) {
       case "lobby":
         return this.startGame(roomCode);
+      case "reading":
+        return this.finishReading(roomCode);
       case "question":
         return this.revealQuestion(roomCode);
       case "reveal": {
@@ -479,7 +580,7 @@ export class RoomManager {
 
   skipQuestion(roomCode: string): RoomRecord {
     const room = this.requireRoom(roomCode);
-    this.clearTimer(room);
+    this.clearTimers(room);
     room.reveal = null;
     room.lockIns.clear();
     room.lockInCounter = 0;
@@ -489,9 +590,9 @@ export class RoomManager {
       return room;
     }
 
-    // From "question", skip the active question (+1).
+    // From "reading" or "question", skip the active question (+1).
     // From "scoreboard" or "reveal", skip the upcoming question (+2).
-    const step = room.phase === "question" ? 1 : 2;
+    const step = room.phase === "question" || room.phase === "reading" ? 1 : 2;
     const nextIdx = room.currentQuestionIndex + step;
     if (nextIdx >= room.questions.length) {
       room.phase = "podium";
@@ -505,7 +606,7 @@ export class RoomManager {
 
   replaySamePlayers(roomCode: string): RoomRecord {
     const room = this.requireRoom(roomCode);
-    this.clearTimer(room);
+    this.clearTimers(room);
     for (const player of room.players.values()) {
       player.score = 0;
       player.lastDelta = 0;
@@ -556,6 +657,9 @@ export class RoomManager {
           : availableQuestionCount
         : room.questions.length;
 
+    const podiumCoWinners =
+      scoreboard.length >= 2 && scoreboard[0]!.score === scoreboard[1]!.score;
+
     return {
       roomCode: room.code,
       phase: room.phase,
@@ -574,9 +678,16 @@ export class RoomManager {
         room.phase === "question" && room.questionEndsAt !== null
           ? Math.max(0, room.questionEndsAt - Date.now())
           : null,
+      readingCapRemainingMs:
+        room.phase === "reading" && room.readingCapEndsAt !== null
+          ? Math.max(0, room.readingCapEndsAt - Date.now())
+          : null,
+      voiceEnabled: room.voiceEnabled,
+      ttsConfigured: this.ttsService?.isConfigured() ?? false,
       reveal: room.phase === "reveal" ? room.reveal : null,
       scoreboard,
       scoring: this.scoring,
+      podiumCoWinners,
     };
   }
 
@@ -595,6 +706,9 @@ export class RoomManager {
         ? (room.reveal.playerResults.find((r) => r.playerId === playerId) ?? null)
         : null;
 
+    const podiumCoWinners =
+      scoreboard.length >= 2 && scoreboard[0]!.score === scoreboard[1]!.score;
+
     return {
       roomCode: room.code,
       playerId: player.id,
@@ -603,7 +717,10 @@ export class RoomManager {
       score: player.score,
       rank: entry?.rank ?? 1,
       totalPlayers: room.players.size,
-      currentQuestion: room.phase === "question" ? this.buildPublicQuestion(room) : null,
+      currentQuestion:
+        room.phase === "reading" || room.phase === "question"
+          ? this.buildPublicQuestion(room)
+          : null,
       lockedChoice: lockIn?.choice ?? null,
       lockInOrder: lockIn?.lockInOrder ?? null,
       timerRemainingMs:
@@ -620,7 +737,11 @@ export class RoomManager {
               isTieVote: room.reveal.isTieVote,
             }
           : null,
-      podium: room.phase === "podium" ? scoreboard.slice(0, 3) : [],
+      podium:
+        room.phase === "podium"
+          ? scoreboard.filter((entry, idx) => idx < 3 || entry.rank === 1)
+          : [],
+      podiumCoWinners,
     };
   }
 
@@ -630,7 +751,7 @@ export class RoomManager {
     let removed = 0;
     for (const [code, room] of this.rooms.entries()) {
       if (room.lastActivityAt < cutoff) {
-        this.clearTimer(room);
+        this.clearTimers(room);
         this.rooms.delete(code);
         removed += 1;
       }
@@ -644,7 +765,7 @@ export class RoomManager {
 
   dispose(): void {
     for (const room of this.rooms.values()) {
-      this.clearTimer(room);
+      this.clearTimers(room);
     }
     this.rooms.clear();
   }
@@ -652,7 +773,13 @@ export class RoomManager {
   private syncLobbyDeck(room: RoomRecord): void {
     const pool = collectSelectedQuestions(room.banks, room.bankSelection.selectedBankIds);
     const limit = room.bankSelection.questionLimit;
-    room.questions = limit > 0 ? pool.slice(0, limit) : pool;
+    if (limit > pool.length) {
+      room.bankSelection.questionLimit = 0;
+    }
+    room.questions =
+      room.bankSelection.questionLimit > 0
+        ? pool.slice(0, room.bankSelection.questionLimit)
+        : pool;
     room.questionSource = computeEffectiveSource(room.banks, room.bankSelection.selectedBankIds);
     room.currentQuestionIndex = 0;
   }
@@ -666,11 +793,38 @@ export class RoomManager {
   }
 
   private beginQuestion(room: RoomRecord): void {
-    this.clearTimer(room);
+    this.clearTimers(room);
     room.lockIns.clear();
     room.lockInCounter = 0;
     room.reveal = null;
+    room.lastActivityAt = Date.now();
+
+    const q = room.questions[room.currentQuestionIndex];
+    if (!q) {
+      room.phase = "podium";
+      return;
+    }
+
+    if (room.voiceEnabled) {
+      room.phase = "reading";
+      const capMs = this.readingCapMsOverride ?? estimateReadingCapMs(q.prompt);
+      room.readingCapEndsAt = Date.now() + capMs;
+      room.readingTimerHandle = setTimeout(() => {
+        if (room.phase === "reading") {
+          this.beginAnswering(room);
+          this.onRoomUpdated?.(room.code);
+        }
+      }, capMs);
+      return;
+    }
+
+    this.beginAnswering(room);
+  }
+
+  private beginAnswering(room: RoomRecord): void {
+    this.clearTimers(room);
     room.phase = "question";
+    room.answeringStartedAt = Date.now();
     room.lastActivityAt = Date.now();
 
     if (room.timerSeconds > 0) {
@@ -687,16 +841,21 @@ export class RoomManager {
     }
   }
 
-  private clearTimer(room: RoomRecord): void {
+  private clearTimers(room: RoomRecord): void {
     if (room.timerHandle !== null) {
       clearTimeout(room.timerHandle);
       room.timerHandle = null;
     }
     room.questionEndsAt = null;
+    if (room.readingTimerHandle !== null) {
+      clearTimeout(room.readingTimerHandle);
+      room.readingTimerHandle = null;
+    }
+    room.readingCapEndsAt = null;
   }
 
   private buildPublicQuestion(room: RoomRecord): PublicQuestion | null {
-    if (room.phase !== "question" && room.phase !== "reveal") {
+    if (room.phase !== "reading" && room.phase !== "question" && room.phase !== "reveal") {
       return null;
     }
     const q = room.questions[room.currentQuestionIndex];

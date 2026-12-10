@@ -9,6 +9,13 @@ export interface Question {
   reveal_note?: string;
 }
 
+export interface SampleQuestionPreview {
+  id: string;
+  type: QuestionType;
+  prompt: string;
+  choices: string[];
+}
+
 export type QuestionSource = "sample" | "file" | "uploaded";
 
 export interface QuestionBankSummary {
@@ -20,12 +27,17 @@ export interface QuestionBankSummary {
 
 export interface BankSelection {
   selectedBankIds: string[];
-  shuffle: boolean;
-  /** 0 means play all questions from the selected banks */
+  /** Number of questions to play; 0 means Play All from the selected banks. */
   questionLimit: number;
 }
 
-export type RoomPhase = "lobby" | "question" | "reveal" | "scoreboard" | "podium";
+export type RoomPhase =
+  | "lobby"
+  | "reading"
+  | "question"
+  | "reveal"
+  | "scoreboard"
+  | "podium";
 
 export interface ScoringConfig {
   maxPoints: number;
@@ -113,9 +125,13 @@ export interface HostRoomState {
   activePlayerCount: number;
   timerSeconds: number;
   timerRemainingMs: number | null;
+  readingCapRemainingMs: number | null;
+  voiceEnabled: boolean;
+  ttsConfigured: boolean;
   reveal: RevealData | null;
   scoreboard: ScoreboardEntry[];
   scoring: ScoringConfig;
+  podiumCoWinners: boolean;
 }
 
 export interface PlayerSelfState {
@@ -138,6 +154,7 @@ export interface PlayerSelfState {
     isTieVote: boolean;
   } | null;
   podium: ScoreboardEntry[];
+  podiumCoWinners: boolean;
 }
 
 export type ClientMessage =
@@ -145,15 +162,17 @@ export type ClientMessage =
   | { type: "host:create_room"; authToken?: string }
   | { type: "host:reconnect"; roomCode: string; hostToken: string; authToken?: string }
   | { type: "host:start_game" }
+  | { type: "host:reading_done"; questionId?: string }
   | { type: "host:reveal" }
   | { type: "host:next" }
   | { type: "host:skip" }
   | { type: "host:replay" }
   | { type: "host:set_timer"; timerSeconds: number }
+  | { type: "host:set_voice"; enabled: boolean }
   | { type: "host:set_questions"; rawJson: string; bankName?: string }
-  | { type: "host:set_bank_selection"; selectedBankIds: string[]; shuffle: boolean; questionLimit: number }
+  | { type: "host:set_bank_selection"; selectedBankIds: string[]; questionLimit: number }
   | { type: "host:reset_questions" }
-  | { type: "player:join"; roomCode: string; name: string; playerId?: string }
+  | { type: "player:join"; roomCode: string; name: string; playerId?: string; joinPassword?: string }
   | { type: "player:leave" }
   | { type: "player:lock_in"; choice: string };
 

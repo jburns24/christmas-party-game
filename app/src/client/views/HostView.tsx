@@ -18,6 +18,7 @@ interface PersistedHostRoom {
 
 interface AppPublicConfig {
   hostAuthRequired: boolean;
+  ttsConfigured: boolean;
   version: string;
   defaultTimerSeconds: number;
   scoring: { maxPoints: number; stepPoints: number; minPoints: number };
@@ -58,15 +59,19 @@ export const HostView: React.FC = () => {
 
   const [connStatus, setConnStatus] = useState<ConnectionStatus>("connecting");
   const [roomState, setRoomState] = useState<HostRoomState | null>(null);
+  const [hostToken, setHostToken] = useState<string>(() => loadPersistedRoom()?.hostToken ?? "");
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
   const [displaySecondsLeft, setDisplaySecondsLeft] = useState<number | null>(null);
   const [customLimitInput, setCustomLimitInput] = useState<string>("");
+  const [voiceModeLabel, setVoiceModeLabel] = useState<string>("Reading question aloud...");
 
   const wsRef = useRef<ReconnectingWsClient | null>(null);
   const authTokenRef = useRef<string>(authToken);
   authTokenRef.current = authToken;
+  const hostTokenRef = useRef<string>(hostToken);
+  hostTokenRef.current = hostToken;
 
   useEffect(() => {
     fetch("/api/config")
@@ -75,8 +80,9 @@ export const HostView: React.FC = () => {
       .catch(() => {
         setConfig({
           hostAuthRequired: false,
+          ttsConfigured: false,
           version: "dev",
-          defaultTimerSeconds: 20,
+          defaultTimerSeconds: 3,
           scoring: { maxPoints: 1000, stepPoints: 50, minPoints: 200 },
         });
       });
@@ -96,9 +102,114 @@ export const HostView: React.FC = () => {
       setDisplaySecondsLeft(rem);
     };
     tick();
-    const id = setInterval(tick, 200);
+    const id = setInterval(tick, 100);
     return () => clearInterval(id);
   }, [roomState?.phase, roomState?.currentQuestionIndex, roomState?.timerRemainingMs]);
+
+  // Voice playback during "reading" phase:
+  // 1. Try server-side ElevenLabs TTS audio endpoint if configured
+  // 2. Fall back to browser speechSynthesis
+  // 3. If neither works, immediately signal reading_done so the game never stalls
+  useEffect(() => {
+    if (!roomState || roomState.phase !== "reading" || !roomState.currentQuestion) {
+      return;
+    }
+
+    const question = roomState.currentQuestion;
+    const roomCode = roomState.roomCode;
+    const token = hostTokenRef.current;
+    let cancelled = false;
+    let activeAudio: HTMLAudioElement | null = null;
+    let activeObjectUrl: string | null = null;
+    const abortController = new AbortController();
+
+    const notifyDone = () => {
+      if (cancelled) return;
+      cancelled = true;
+      wsRef.current?.send({ type: "host:reading_done", questionId: question.id });
+    };
+
+    const speakWithBrowserFallback = () => {
+      if (cancelled) return;
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        notifyDone();
+        return;
+      }
+      try {
+        setVoiceModeLabel("Reading aloud (browser voice)...");
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(question.prompt);
+        utterance.rate = 1.05;
+        utterance.onend = () => notifyDone();
+        utterance.onerror = () => notifyDone();
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        notifyDone();
+      }
+    };
+
+    const runPlayback = async () => {
+      if (!roomState.ttsConfigured || !token) {
+        speakWithBrowserFallback();
+        return;
+      }
+
+      try {
+        setVoiceModeLabel("Reading aloud (ElevenLabs voice)...");
+        const url = `/api/rooms/${encodeURIComponent(roomCode)}/tts/${encodeURIComponent(question.id)}`;
+        const res = await fetch(url, {
+          headers: { "x-host-token": token },
+          signal: abortController.signal,
+        });
+        if (cancelled) return;
+        if (!res.ok) {
+          speakWithBrowserFallback();
+          return;
+        }
+        const blob = await res.blob();
+        if (cancelled || blob.size === 0) {
+          if (!cancelled) speakWithBrowserFallback();
+          return;
+        }
+        activeObjectUrl = URL.createObjectURL(blob);
+        const audio = new Audio(activeObjectUrl);
+        activeAudio = audio;
+        audio.onended = () => notifyDone();
+        audio.onerror = () => speakWithBrowserFallback();
+        await audio.play();
+      } catch {
+        if (!cancelled) {
+          speakWithBrowserFallback();
+        }
+      }
+    };
+
+    void runPlayback();
+
+    return () => {
+      cancelled = true;
+      abortController.abort();
+      if (activeAudio) {
+        activeAudio.pause();
+        activeAudio.src = "";
+      }
+      if (activeObjectUrl) {
+        URL.revokeObjectURL(activeObjectUrl);
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [
+    roomState?.phase,
+    roomState?.currentQuestion?.id,
+    roomState?.roomCode,
+    roomState?.ttsConfigured,
+  ]);
 
   useEffect(() => {
     if (!isUnlocked) return;
@@ -109,6 +220,7 @@ export const HostView: React.FC = () => {
         setErrorBanner(null);
         const saved = loadPersistedRoom();
         if (saved) {
+          setHostToken(saved.hostToken);
           client.send({
             type: "host:reconnect",
             roomCode: saved.roomCode,
@@ -128,6 +240,7 @@ export const HostView: React.FC = () => {
             return;
           case "host:room_created":
             savePersistedRoom({ roomCode: msg.roomCode, hostToken: msg.hostToken });
+            setHostToken(msg.hostToken);
             setRoomState(msg.state);
             setErrorBanner(null);
             return;
@@ -145,8 +258,8 @@ export const HostView: React.FC = () => {
               return;
             }
             if (msg.code === "ROOM_NOT_FOUND" || msg.code === "HOST_UNAUTHORIZED") {
-              // Stale saved room (e.g. server restarted) -> create a fresh room automatically
               savePersistedRoom(null);
+              setHostToken("");
               client.send({
                 type: "host:create_room",
                 authToken: authTokenRef.current || undefined,
@@ -209,7 +322,6 @@ export const HostView: React.FC = () => {
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2200);
     } catch {
-      // Fallback for non-HTTPS clipboard restrictions
       const ta = document.createElement("textarea");
       ta.value = joinUrl;
       document.body.appendChild(ta);
@@ -223,6 +335,7 @@ export const HostView: React.FC = () => {
 
   const handleNewRoom = () => {
     savePersistedRoom(null);
+    setHostToken("");
     wsRef.current?.send({
       type: "host:create_room",
       authToken: authTokenRef.current || undefined,
@@ -235,26 +348,23 @@ export const HostView: React.FC = () => {
     const exists = current.includes(bankId);
     let nextIds: string[];
     if (exists) {
-      if (current.length <= 1) return; // keep at least one bank selected
+      if (current.length <= 1) return;
       nextIds = current.filter((id) => id !== bankId);
     } else {
       nextIds = [...current, bankId];
     }
+    const nextPoolSize = roomState.banks
+      .filter((b) => nextIds.includes(b.id))
+      .reduce((sum, b) => sum + b.questionCount, 0);
+    const nextLimit =
+      roomState.bankSelection.questionLimit > nextPoolSize
+        ? 0
+        : roomState.bankSelection.questionLimit;
+
     wsRef.current?.send({
       type: "host:set_bank_selection",
       selectedBankIds: nextIds,
-      shuffle: roomState.bankSelection.shuffle,
-      questionLimit: roomState.bankSelection.questionLimit,
-    });
-  };
-
-  const handleToggleShuffle = () => {
-    if (!roomState) return;
-    wsRef.current?.send({
-      type: "host:set_bank_selection",
-      selectedBankIds: roomState.bankSelection.selectedBankIds,
-      shuffle: !roomState.bankSelection.shuffle,
-      questionLimit: roomState.bankSelection.questionLimit,
+      questionLimit: nextLimit,
     });
   };
 
@@ -264,7 +374,6 @@ export const HostView: React.FC = () => {
     wsRef.current?.send({
       type: "host:set_bank_selection",
       selectedBankIds: roomState.bankSelection.selectedBankIds,
-      shuffle: roomState.bankSelection.shuffle,
       questionLimit: limit,
     });
   };
@@ -331,6 +440,8 @@ export const HostView: React.FC = () => {
       ? Math.min(100, Math.round((roomState.lockedInCount / roomState.activePlayerCount) * 100))
       : 0;
 
+  const countPresets = [5, 10, 15, 20, 30].filter((n) => n < roomState.availableQuestionCount);
+
   return (
     <div className="page-shell host-shell">
       <Snowfall />
@@ -348,6 +459,15 @@ export const HostView: React.FC = () => {
           <span className={`conn-dot conn-${connStatus}`} title={`Connection: ${connStatus}`}>
             {connStatus === "connected" ? "Live" : "Reconnecting..."}
           </span>
+          <button
+            type="button"
+            className={`btn btn-sm ${roomState.voiceEnabled ? "btn-secondary" : "btn-ghost"}`}
+            onClick={() =>
+              wsRef.current?.send({ type: "host:set_voice", enabled: !roomState.voiceEnabled })
+            }
+          >
+            {roomState.voiceEnabled ? "Voice: ON" : "Voice: Muted"}
+          </button>
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyJoinLink}>
             {copiedLink ? "Copied Link!" : "Copy Join Link"}
           </button>
@@ -459,62 +579,64 @@ export const HostView: React.FC = () => {
                   </div>
 
                   <div className="deck-options-row">
-                    <button
-                      type="button"
-                      className={`chip-toggle ${roomState.bankSelection.shuffle ? "active" : ""}`}
-                      onClick={handleToggleShuffle}
-                    >
-                      {roomState.bankSelection.shuffle ? "Shuffle: ON" : "Shuffle: OFF"}
-                    </button>
-
                     <div className="limit-controls">
-                      <span className="control-label">Questions:</span>
-                      {[0, 10, 15, 20].map((preset) => (
+                      <span className="control-label">Questions to Play:</span>
+                      <button
+                        type="button"
+                        className={`chip-toggle ${roomState.bankSelection.questionLimit === 0 ? "active" : ""}`}
+                        onClick={() => handleSetQuestionLimit(0)}
+                      >
+                        Play All ({roomState.availableQuestionCount})
+                      </button>
+                      {countPresets.map((preset) => (
                         <button
                           key={preset}
                           type="button"
                           className={`chip-toggle ${roomState.bankSelection.questionLimit === preset ? "active" : ""}`}
                           onClick={() => handleSetQuestionLimit(preset)}
                         >
-                          {preset === 0 ? "All" : preset}
+                          {preset}
                         </button>
                       ))}
                       <input
                         type="number"
                         min={1}
-                        max={200}
+                        max={roomState.availableQuestionCount}
                         className="limit-input"
                         placeholder="#"
-                        aria-label="Custom question limit"
+                        aria-label="Custom question count"
                         value={customLimitInput}
                         onChange={(e) => {
                           setCustomLimitInput(e.target.value);
                           const n = Number.parseInt(e.target.value, 10);
-                          if (Number.isInteger(n) && n > 0) {
+                          if (
+                            Number.isInteger(n) &&
+                            n >= 1 &&
+                            n <= roomState.availableQuestionCount
+                          ) {
                             wsRef.current?.send({
                               type: "host:set_bank_selection",
                               selectedBankIds: roomState.bankSelection.selectedBankIds,
-                              shuffle: roomState.bankSelection.shuffle,
                               questionLimit: n,
                             });
                           } else if (e.target.value === "") {
                             wsRef.current?.send({
                               type: "host:set_bank_selection",
                               selectedBankIds: roomState.bankSelection.selectedBankIds,
-                              shuffle: roomState.bankSelection.shuffle,
                               questionLimit: 0,
                             });
                           }
                         }}
                       />
                     </div>
+                    <span className="muted-tiny">Drawn randomly without repeats</span>
                   </div>
                 </div>
 
                 <div className="setup-section timer-row">
                   <div className="limit-controls">
-                    <span className="control-label">Countdown Timer:</span>
-                    {[0, 15, 20, 30, 45].map((sec) => (
+                    <span className="control-label">Answer Window:</span>
+                    {[3, 5, 10, 15, 0].map((sec) => (
                       <button
                         key={sec}
                         type="button"
@@ -542,77 +664,109 @@ export const HostView: React.FC = () => {
           </section>
         )}
 
-        {roomState.phase === "question" && roomState.currentQuestion && (
-          <section className="question-stage">
-            <div className="question-meta-bar">
-              <div className="question-badges">
-                <span className="q-num-pill">
-                  Question {roomState.currentQuestion.index + 1} of {roomState.currentQuestion.total}
-                </span>
-                <span className={`q-type-pill type-${roomState.currentQuestion.type}`}>
-                  {roomState.currentQuestion.type === "vote" ? "Most Likely To (Vote)" : "Trivia"}
-                </span>
-              </div>
-
-              <div className="lockin-bar-wrap">
-                <div className="lockin-bar-labels">
-                  <span>
-                    <strong>{roomState.lockedInCount}</strong> of{" "}
-                    <strong>{roomState.activePlayerCount}</strong> locked in
+        {(roomState.phase === "reading" || roomState.phase === "question") &&
+          roomState.currentQuestion && (
+            <section className="question-stage">
+              <div className="question-meta-bar">
+                <div className="question-badges">
+                  <span className="q-num-pill">
+                    Question {roomState.currentQuestion.index + 1} of{" "}
+                    {roomState.currentQuestion.total}
                   </span>
-                  <span>{lockPct}%</span>
+                  <span className={`q-type-pill type-${roomState.currentQuestion.type}`}>
+                    {roomState.currentQuestion.type === "vote" ? "Most Likely To (Vote)" : "Trivia"}
+                  </span>
                 </div>
-                <div className="lockin-progress-track">
-                  <div className="lockin-progress-fill" style={{ width: `${lockPct}%` }} />
-                </div>
+
+                {roomState.phase === "reading" ? (
+                  <div className="reading-status-banner">
+                    <span className="reading-pulse" aria-hidden="true" />
+                    <span>{voiceModeLabel}</span>
+                    <span className="reading-sub">
+                      Phones unlock when reading finishes{" "}
+                      {roomState.timerSeconds > 0
+                        ? `(${roomState.timerSeconds}s answer window)`
+                        : "(untimed)"}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="lockin-bar-wrap">
+                    <div className="lockin-bar-labels">
+                      <span>
+                        <strong>{roomState.lockedInCount}</strong> of{" "}
+                        <strong>{roomState.activePlayerCount}</strong> locked in
+                      </span>
+                      <span>{lockPct}%</span>
+                    </div>
+                    <div className="lockin-progress-track">
+                      <div className="lockin-progress-fill" style={{ width: `${lockPct}%` }} />
+                    </div>
+                  </div>
+                )}
+
+                {roomState.phase === "question" && displaySecondsLeft !== null && (
+                  <div className={`timer-pill ${displaySecondsLeft <= 2 ? "timer-urgent" : ""}`}>
+                    {displaySecondsLeft}s
+                  </div>
+                )}
               </div>
 
-              {displaySecondsLeft !== null && (
-                <div className={`timer-pill ${displaySecondsLeft <= 5 ? "timer-urgent" : ""}`}>
-                  {displaySecondsLeft}s
-                </div>
-              )}
-            </div>
+              <div className="prompt-card">
+                <h1 className="prompt-text">{roomState.currentQuestion.prompt}</h1>
+              </div>
 
-            <div className="prompt-card">
-              <h1 className="prompt-text">{roomState.currentQuestion.prompt}</h1>
-            </div>
-
-            <div
-              className={`choices-grid choices-count-${roomState.currentQuestion.choices.length}`}
-            >
-              {roomState.currentQuestion.choices.map((choice, idx) => {
-                const theme = getChoiceTheme(idx);
-                return (
-                  <div key={choice} className={`choice-tile ${theme.className}`}>
-                    <span className="choice-badge">
-                      <span className="choice-symbol">{theme.symbol}</span>
-                      <span>{theme.letter}</span>
-                    </span>
-                    <span className="choice-label">{choice}</span>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="host-action-bar">
-              <button
-                type="button"
-                className="btn btn-secondary btn-lg"
-                onClick={() => wsRef.current?.send({ type: "host:skip" })}
+              <div
+                className={`choices-grid choices-count-${roomState.currentQuestion.choices.length} ${
+                  roomState.phase === "reading" ? "choices-reading" : ""
+                }`}
               >
-                Skip Question
-              </button>
-              <button
-                type="button"
-                className="btn btn-gold btn-xl"
-                onClick={() => wsRef.current?.send({ type: "host:reveal" })}
-              >
-                Reveal Answer
-              </button>
-            </div>
-          </section>
-        )}
+                {roomState.currentQuestion.choices.map((choice, idx) => {
+                  const theme = getChoiceTheme(idx);
+                  return (
+                    <div key={choice} className={`choice-tile ${theme.className}`}>
+                      <span className="choice-badge">
+                        <span className="choice-symbol">{theme.symbol}</span>
+                        <span>{theme.letter}</span>
+                      </span>
+                      <span className="choice-label">{choice}</span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="host-action-bar">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-lg"
+                  onClick={() => wsRef.current?.send({ type: "host:skip" })}
+                >
+                  Skip Question
+                </button>
+                {roomState.phase === "reading" ? (
+                  <button
+                    type="button"
+                    className="btn btn-gold btn-xl"
+                    onClick={() =>
+                      wsRef.current?.send({
+                        type: "host:reading_done",
+                        questionId: roomState.currentQuestion?.id,
+                      })
+                    }
+                  >
+                    Skip Voice &amp; Start Timer
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-gold btn-xl"
+                    onClick={() => wsRef.current?.send({ type: "host:reveal" })}
+                  >
+                    Reveal Answer
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
 
         {roomState.phase === "reveal" && roomState.reveal && (
           <section className="reveal-stage">
@@ -705,9 +859,9 @@ export const HostView: React.FC = () => {
               })}
             </div>
 
-            {roomState.reveal.playerResults.some((r) => r.pointsEarned > 0) && (
-              <div className="card round-points-card">
-                <h3>Points Earned This Round</h3>
+            <div className="card round-points-card">
+              <h3>Question Winners (Lock-In Order)</h3>
+              {roomState.reveal.playerResults.some((r) => r.pointsEarned > 0) ? (
                 <div className="round-points-list">
                   {roomState.reveal.playerResults
                     .filter((r) => r.pointsEarned > 0)
@@ -719,8 +873,10 @@ export const HostView: React.FC = () => {
                       </div>
                     ))}
                 </div>
-              </div>
-            )}
+              ) : (
+                <p className="muted">No correct answers this round.</p>
+              )}
+            </div>
 
             <div className="host-action-bar">
               <button
@@ -730,7 +886,7 @@ export const HostView: React.FC = () => {
               >
                 {roomState.currentQuestionIndex >= roomState.questionCount - 1
                   ? "Show Final Podium"
-                  : "Show Scoreboard"}
+                  : "Next: Scoreboard"}
               </button>
             </div>
           </section>
@@ -788,27 +944,42 @@ export const HostView: React.FC = () => {
         {roomState.phase === "podium" && (
           <section className="podium-stage">
             <div className="podium-title">
-              <div className="eyebrow">Happy Holidays!</div>
-              <h1>Final Podium</h1>
+              <div className="eyebrow">
+                {roomState.podiumCoWinners ? "Tied for First — Co-Winners!" : "Happy Holidays!"}
+              </div>
+              <h1>{roomState.podiumCoWinners ? "Final Podium — Co-Winners!" : "Final Podium"}</h1>
             </div>
 
             <div className="podium-columns">
-              {[1, 0, 2].map((idx) => {
-                const entry = roomState.scoreboard[idx];
-                if (!entry) return null;
-                const displayRank = entry.rank;
-                const pedestalStyle = Math.min(3, displayRank);
-                const medalLabel =
-                  displayRank === 1 ? "★ 1st" : displayRank === 2 ? "✦ 2nd" : `◆ ${displayRank}rd`;
-                return (
-                  <div key={entry.playerId} className={`podium-col podium-place-${pedestalStyle}`}>
-                    <div className="podium-medal">{medalLabel}</div>
-                    <div className="podium-player-name">{entry.playerName}</div>
-                    <div className="podium-player-score">{entry.score.toLocaleString()} pts</div>
-                    <div className="podium-pedestal">{displayRank}</div>
-                  </div>
-                );
-              })}
+              {(() => {
+                const rankOneCount = roomState.scoreboard.filter((e) => e.rank === 1).length;
+                const podiumEntries =
+                  rankOneCount > 3
+                    ? roomState.scoreboard.filter((e) => e.rank === 1)
+                    : [1, 0, 2]
+                        .map((i) => roomState.scoreboard[i])
+                        .filter((e): e is NonNullable<typeof e> => e !== undefined);
+                return podiumEntries.map((entry) => {
+                  const displayRank = entry.rank;
+                  const pedestalStyle = Math.min(3, displayRank);
+                  const medalLabel =
+                    displayRank === 1
+                      ? roomState.podiumCoWinners
+                        ? "★ Co-Winner (1st)"
+                        : "★ 1st"
+                      : displayRank === 2
+                        ? "✦ 2nd"
+                        : `◆ ${displayRank}rd`;
+                  return (
+                    <div key={entry.playerId} className={`podium-col podium-place-${pedestalStyle}`}>
+                      <div className="podium-medal">{medalLabel}</div>
+                      <div className="podium-player-name">{entry.playerName}</div>
+                      <div className="podium-player-score">{entry.score.toLocaleString()} pts</div>
+                      <div className="podium-pedestal">{displayRank}</div>
+                    </div>
+                  );
+                });
+              })()}
             </div>
 
             {roomState.scoreboard.length > 3 && (

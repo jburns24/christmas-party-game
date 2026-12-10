@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import type { PlayerSelfState, ServerMessage } from "../../shared/types.js";
+import type { PlayerSelfState, SampleQuestionPreview, ServerMessage } from "../../shared/types.js";
 import { assertNever } from "../../shared/types.js";
 import { getChoiceTheme } from "../choiceMeta.js";
 import { Snowfall } from "../components/Snowfall.js";
@@ -13,6 +13,12 @@ interface PersistedPlayerSession {
   roomCode: string;
   playerId: string;
   playerName: string;
+}
+
+interface PhonePublicConfig {
+  joinPasswordRequired: boolean;
+  version?: string;
+  sampleQuestion?: SampleQuestionPreview;
 }
 
 function loadSavedPlayer(): PersistedPlayerSession | null {
@@ -58,13 +64,16 @@ export const PhoneView: React.FC = () => {
     urlCode || savedOnBoot?.roomCode || "",
   );
   const [nameInput, setNameInput] = useState<string>(savedOnBoot?.playerName || "");
+  const [joinPasswordInput, setJoinPasswordInput] = useState<string>("");
   const [connStatus, setConnStatus] = useState<ConnectionStatus>("connecting");
   const [playerState, setPlayerState] = useState<PlayerSelfState | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
   const [pendingChoice, setPendingChoice] = useState<string | null>(null);
   const [displaySecondsLeft, setDisplaySecondsLeft] = useState<number | null>(null);
-  const [serverVersion, setServerVersion] = useState<string | undefined>(undefined);
+  const [publicConfig, setPublicConfig] = useState<PhonePublicConfig>({
+    joinPasswordRequired: false,
+  });
 
   const wsRef = useRef<ReconnectingWsClient | null>(null);
   const activeSessionRef = useRef<PersistedPlayerSession | null>(
@@ -74,7 +83,7 @@ export const PhoneView: React.FC = () => {
   useEffect(() => {
     fetch("/api/config")
       .then((r) => r.json())
-      .then((d: { version?: string }) => setServerVersion(d.version))
+      .then((d: PhonePublicConfig) => setPublicConfig(d))
       .catch(() => undefined);
   }, []);
 
@@ -94,7 +103,7 @@ export const PhoneView: React.FC = () => {
       setDisplaySecondsLeft(Math.max(0, Math.ceil((endsAt - Date.now()) / 1000)));
     };
     tick();
-    const id = setInterval(tick, 250);
+    const id = setInterval(tick, 100);
     return () => clearInterval(id);
   }, [
     playerState?.phase,
@@ -146,8 +155,12 @@ export const PhoneView: React.FC = () => {
             return;
           case "error":
             setJoining(false);
-            if (msg.code === "ALREADY_LOCKED_IN") {
+            if (msg.code === "ALREADY_LOCKED_IN" || msg.code === "READING_IN_PROGRESS") {
+              setPendingChoice(null);
               return;
+            }
+            if (msg.code === "JOIN_PASSWORD_INVALID") {
+              setPublicConfig((prev) => ({ ...prev, joinPasswordRequired: true }));
             }
             if (msg.code === "ROOM_NOT_FOUND") {
               activeSessionRef.current = null;
@@ -186,6 +199,10 @@ export const PhoneView: React.FC = () => {
       setErrorMsg("Enter your name to join.");
       return;
     }
+    if (publicConfig.joinPasswordRequired && joinPasswordInput.trim().length === 0) {
+      setErrorMsg("Enter the party password to join.");
+      return;
+    }
 
     setErrorMsg(null);
     setJoining(true);
@@ -201,6 +218,7 @@ export const PhoneView: React.FC = () => {
       roomCode: cleanCode,
       name: cleanName,
       playerId: reuseId,
+      joinPassword: joinPasswordInput.trim() || undefined,
     });
     if (!sent) {
       setJoining(false);
@@ -209,7 +227,14 @@ export const PhoneView: React.FC = () => {
   };
 
   const handleLockIn = (choice: string) => {
-    if (!playerState || playerState.lockedChoice !== null || pendingChoice !== null) return;
+    if (
+      !playerState ||
+      playerState.phase !== "question" ||
+      playerState.lockedChoice !== null ||
+      pendingChoice !== null
+    ) {
+      return;
+    }
     setPendingChoice(choice);
     const sent = wsRef.current?.send({ type: "player:lock_in", choice });
     if (!sent) {
@@ -226,8 +251,9 @@ export const PhoneView: React.FC = () => {
     setErrorMsg(null);
   };
 
-  // Join screen
+  // Join / Landing screen
   if (!playerState) {
+    const sample = publicConfig.sampleQuestion;
     return (
       <div className="page-shell phone-shell">
         <Snowfall />
@@ -277,6 +303,24 @@ export const PhoneView: React.FC = () => {
               />
             </div>
 
+            {publicConfig.joinPasswordRequired && (
+              <div className="field-row">
+                <label className="field-label" htmlFor="join-password-input">
+                  Party Password
+                </label>
+                <input
+                  id="join-password-input"
+                  type="password"
+                  autoComplete="off"
+                  className="text-input text-input-lg"
+                  value={joinPasswordInput}
+                  onChange={(e) => setJoinPasswordInput(e.target.value)}
+                  placeholder="Enter party password"
+                  required
+                />
+              </div>
+            )}
+
             {errorMsg && <div className="alert alert-error">{errorMsg}</div>}
 
             <button
@@ -292,11 +336,38 @@ export const PhoneView: React.FC = () => {
             </button>
           </form>
 
+          {sample && (
+            <section className="card sample-preview-card" aria-label="Sample question preview">
+              <div className="sample-preview-header">
+                <span className="eyebrow">Example Question</span>
+                <span className="sample-tag">Preview Only</span>
+              </div>
+              <div className="sample-prompt">{sample.prompt}</div>
+              <div className="sample-choices-grid">
+                {sample.choices.map((choice, idx) => {
+                  const theme = getChoiceTheme(idx);
+                  return (
+                    <div key={choice} className={`sample-choice-pill ${theme.className}`}>
+                      <span className="choice-badge choice-badge-sm">
+                        <span className="choice-symbol">{theme.symbol}</span>
+                        <span>{theme.letter}</span>
+                      </span>
+                      <span className="sample-choice-text">{choice}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="muted-tiny sample-footnote">
+                Listen to each question read aloud, then tap fast when answers unlock!
+              </p>
+            </section>
+          )}
+
           <a href="/host" className="subtle-link">
             Hosting the game? Open Host TV Screen
           </a>
         </main>
-        <VersionFooter version={serverVersion} />
+        <VersionFooter version={publicConfig.version} />
       </div>
     );
   }
@@ -336,65 +407,79 @@ export const PhoneView: React.FC = () => {
           </div>
         )}
 
-        {playerState.phase === "question" && playerState.currentQuestion && (
-          <div className="phone-question-wrap">
-            <div className="phone-q-header">
-              <span className="q-num-pill">
-                Q{playerState.currentQuestion.index + 1}/{playerState.currentQuestion.total}
-              </span>
-              <span className={`q-type-pill type-${playerState.currentQuestion.type}`}>
-                {playerState.currentQuestion.type === "vote" ? "Vote" : "Trivia"}
-              </span>
-              {displaySecondsLeft !== null && (
-                <span className={`timer-pill timer-pill-sm ${displaySecondsLeft <= 5 ? "timer-urgent" : ""}`}>
-                  {displaySecondsLeft}s
+        {(playerState.phase === "reading" || playerState.phase === "question") &&
+          playerState.currentQuestion && (
+            <div className="phone-question-wrap">
+              <div className="phone-q-header">
+                <span className="q-num-pill">
+                  Q{playerState.currentQuestion.index + 1}/{playerState.currentQuestion.total}
                 </span>
-              )}
-            </div>
-
-            <div className="phone-prompt-card">{playerState.currentQuestion.prompt}</div>
-
-            {playerState.lockedChoice !== null && (
-              <div className="phone-locked-banner">
-                <strong>Locked in!</strong>{" "}
-                {playerState.lockInOrder !== null && (
-                  <span>You were #{playerState.lockInOrder} to answer.</span>
+                <span className={`q-type-pill type-${playerState.currentQuestion.type}`}>
+                  {playerState.currentQuestion.type === "vote" ? "Vote" : "Trivia"}
+                </span>
+                {playerState.phase === "reading" ? (
+                  <span className="reading-pill-sm">Reading...</span>
+                ) : (
+                  displaySecondsLeft !== null && (
+                    <span
+                      className={`timer-pill timer-pill-sm ${displaySecondsLeft <= 2 ? "timer-urgent" : ""}`}
+                    >
+                      {displaySecondsLeft}s
+                    </span>
+                  )
                 )}
               </div>
-            )}
 
-            <div
-              className={`phone-choices-grid choices-count-${playerState.currentQuestion.choices.length}`}
-            >
-              {playerState.currentQuestion.choices.map((choice, idx) => {
-                const theme = getChoiceTheme(idx);
-                const effectiveChoice = playerState.lockedChoice ?? pendingChoice;
-                const isLocked = effectiveChoice !== null;
-                const isSelected = effectiveChoice === choice;
-                const isLockedOther = isLocked && effectiveChoice !== choice;
+              <div className="phone-prompt-card">{playerState.currentQuestion.prompt}</div>
 
-                return (
-                  <button
-                    key={choice}
-                    type="button"
-                    disabled={isLocked}
-                    onClick={() => handleLockIn(choice)}
-                    className={`phone-choice-btn ${theme.className} ${
-                      isSelected ? "selected" : ""
-                    } ${isLockedOther ? "dimmed" : ""}`}
-                  >
-                    <span className="choice-badge choice-badge-sm">
-                      <span className="choice-symbol">{theme.symbol}</span>
-                      <span>{theme.letter}</span>
-                    </span>
-                    <span className="phone-choice-text">{choice}</span>
-                    {isSelected && <span className="locked-check">✓</span>}
-                  </button>
-                );
-              })}
+              {playerState.phase === "reading" && (
+                <div className="phone-reading-banner">
+                  <strong>Listen up!</strong> Answers unlock as soon as the question finishes reading.
+                </div>
+              )}
+
+              {playerState.phase === "question" && playerState.lockedChoice !== null && (
+                <div className="phone-locked-banner">
+                  <strong>Locked in!</strong>{" "}
+                  {playerState.lockInOrder !== null && (
+                    <span>You were #{playerState.lockInOrder} to answer.</span>
+                  )}
+                </div>
+              )}
+
+              <div
+                className={`phone-choices-grid choices-count-${playerState.currentQuestion.choices.length}`}
+              >
+                {playerState.currentQuestion.choices.map((choice, idx) => {
+                  const theme = getChoiceTheme(idx);
+                  const isReading = playerState.phase === "reading";
+                  const effectiveChoice = playerState.lockedChoice ?? pendingChoice;
+                  const isLocked = isReading || effectiveChoice !== null;
+                  const isSelected = !isReading && effectiveChoice === choice;
+                  const isLockedOther = !isReading && effectiveChoice !== null && effectiveChoice !== choice;
+
+                  return (
+                    <button
+                      key={choice}
+                      type="button"
+                      disabled={isLocked}
+                      onClick={() => handleLockIn(choice)}
+                      className={`phone-choice-btn ${theme.className} ${
+                        isSelected ? "selected" : ""
+                      } ${isLockedOther || isReading ? "dimmed" : ""}`}
+                    >
+                      <span className="choice-badge choice-badge-sm">
+                        <span className="choice-symbol">{theme.symbol}</span>
+                        <span>{theme.letter}</span>
+                      </span>
+                      <span className="phone-choice-text">{choice}</span>
+                      {isSelected && <span className="locked-check">✓</span>}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
         {playerState.phase === "reveal" && playerState.reveal && (
           <div className="card phone-reveal-card">
@@ -452,8 +537,16 @@ export const PhoneView: React.FC = () => {
         {playerState.phase === "podium" && (
           <div className="card phone-status-card">
             <div className="big-festive-icon">★</div>
-            <div className="eyebrow">Game Over — Happy Holidays!</div>
-            <h2>You Finished #{playerState.rank}</h2>
+            <div className="eyebrow">
+              {playerState.podiumCoWinners && playerState.rank === 1
+                ? "Tied for First — Co-Winners!"
+                : "Game Over — Happy Holidays!"}
+            </div>
+            <h2>
+              {playerState.podiumCoWinners && playerState.rank === 1
+                ? "You Tied for 1st Place!"
+                : `You Finished #${playerState.rank}`}
+            </h2>
             <div className="phone-big-score">{playerState.score.toLocaleString()} pts</div>
 
             {playerState.podium.length > 0 && (
@@ -471,7 +564,7 @@ export const PhoneView: React.FC = () => {
         )}
       </main>
 
-      <VersionFooter version={serverVersion} />
+      <VersionFooter version={publicConfig.version} />
     </div>
   );
 };
