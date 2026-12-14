@@ -48,22 +48,13 @@ export function inferQuestionCategory(type: QuestionType, prompt: string): Quest
     return "most_likely_to";
   }
 
-  // Fill-in-the-blank quotes and catchphrases
+  // Bare quotes (without a fill-in-the-blank) or explicit "Who [adv] said ..." (including after any "Label:" prefix)
   if (
-    /_{3,}/.test(p) ||
-    /^finish\b[^:]*\b(?:quote|catchphrase|line|saying)\b/i.test(p) ||
-    /\bcatchphrase\b/i.test(p)
-  ) {
-    return "finish_the_quote";
-  }
-
-  // Bare quotes or explicit "Who [adv] said ..."
-  if (
-    isBareQuote(p) ||
-    /^(?:(?:holiday|christmas|bonus|special)\s+edition\s*:\s*)?who\s+(?:(?:famously|infamously|once|actually|really|allegedly|ever)\s+)?said\b/i.test(
+    (isBareQuote(p) && !/_{3,}/.test(p)) ||
+    /^(?:[^:\n]{1,60}:\s*)?who\s+(?:(?:famously|infamously|once|actually|really|allegedly|ever)\s+)?said\b/i.test(
       p,
     ) ||
-    /^who\s+(?:dropped|uttered)\s+(?:the\s+)?(?:quote|line)\b/i.test(p)
+    /^(?:[^:\n]{1,60}:\s*)?who\s+(?:dropped|uttered)\s+(?:the\s+)?(?:quote|line)\b/i.test(p)
   ) {
     return "who_said";
   }
@@ -78,17 +69,26 @@ export function inferQuestionCategory(type: QuestionType, prompt: string): Quest
     return "story";
   }
 
+  // Fill-in-the-blank quotes and catchphrases
+  if (
+    /_{3,}/.test(p) ||
+    /^finish\b[^:]*\b(?:quote|catchphrase|line|saying)\b/i.test(p) ||
+    /\bcatchphrase\b/i.test(p)
+  ) {
+    return "finish_the_quote";
+  }
+
   // Lore and office events (e.g. "Jorsh Borns lore: ...", "Office Presidential Election ...: who was elected")
   if (/\blore\b/i.test(p) || /^office\s+[^:]*:/i.test(p)) {
     return "lore";
   }
 
-  // Other "Who <verb> ...", "Whose ...", or "<Edition>: who ..."
+  // Other "Who <verb> ...", "Who's / Who'd ...", 'Who "..."', "Whose ...", or "<Label>: who ..."
   if (
-    /^who\s+\w+/i.test(p) ||
+    /^who(?:'|\u2019)(?:s|d|ll|ve|re)\b/i.test(p) ||
+    /^who\s+(?:\w+|["'\u201C\u2018])/i.test(p) ||
     /^whose\b/i.test(p) ||
-    /^(?:(?:holiday|christmas|bonus|special)\s+edition\s*:\s*)who(?:se)?\b/i.test(p) ||
-    /:\s*who(?:se)?\b/i.test(p)
+    /:\s*who(?:se|(?:'|\u2019)(?:s|d|ll|ve|re))?\b/i.test(p)
   ) {
     return "who_did_it";
   }

@@ -37,7 +37,7 @@ describe("inferQuestionCategory", () => {
     expect(inferQuestionCategory("choice", "Most likely to reply-all?")).toBe("most_likely_to");
   });
 
-  it("classifies bare quotes and Who said prompts as who_said", () => {
+  it("classifies bare quotes and Who said prompts (including labeled prefixes) as who_said", () => {
     expect(inferQuestionCategory("choice", '"I love gambling, it\'s my safe space"')).toBe(
       "who_said",
     );
@@ -51,6 +51,13 @@ describe("inferQuestionCategory", () => {
     expect(inferQuestionCategory("choice", 'Holiday edition: who said "Merry Toyotathon"?')).toBe(
       "who_said",
     );
+    expect(inferQuestionCategory("choice", 'Round 2: who said "Ship it on Christmas Eve"?')).toBe(
+      "who_said",
+    );
+    expect(
+      inferQuestionCategory("choice", 'Office holiday party: who said "This eggnog is spicy"?'),
+    ).toBe("who_said");
+    expect(inferQuestionCategory("choice", "Who said the catchphrase?")).toBe("who_said");
   });
 
   it("classifies fill-in-the-blank quotes and catchphrases as finish_the_quote", () => {
@@ -66,11 +73,20 @@ describe("inferQuestionCategory", () => {
     expect(inferQuestionCategory("choice", "Finish Santa's classic line: Ho, ho, ...")).toBe(
       "finish_the_quote",
     );
+    expect(inferQuestionCategory("choice", '"It\'s Tuesday, find yourself a ____"')).toBe(
+      "finish_the_quote",
+    );
   });
 
-  it("classifies stories and dated threads as story", () => {
+  it("classifies stories and dated threads as story even when containing a blank", () => {
     expect(
       inferQuestionCategory("choice", "Finish Frosty's story: what happened after the sled broke?"),
+    ).toBe("story");
+    expect(
+      inferQuestionCategory(
+        "choice",
+        'Finish Frosty\'s story: "And then the reindeer ran straight into ____"',
+      ),
     ).toBe("story");
     expect(
       inferQuestionCategory(
@@ -92,7 +108,7 @@ describe("inferQuestionCategory", () => {
     ).toBe("lore");
   });
 
-  it("classifies other Who <verb>, Whose, and Holiday edition: who ... prompts as who_did_it", () => {
+  it("classifies other Who <verb>, Who contractions, Who + quote, Whose, and labeled who prompts as who_did_it", () => {
     expect(inferQuestionCategory("choice", 'Who told Elf A "stop touching the thermostat"?')).toBe(
       "who_did_it",
     );
@@ -105,6 +121,16 @@ describe("inferQuestionCategory", () => {
     expect(
       inferQuestionCategory("choice", "Holiday edition: who told the reindeer to park in zone B?"),
     ).toBe("who_did_it");
+    expect(inferQuestionCategory("choice", "Who's the snack thief?")).toBe("who_did_it");
+    expect(inferQuestionCategory("choice", "Who\u2019d bring fruitcake to the swap?")).toBe(
+      "who_did_it",
+    );
+    expect(inferQuestionCategory("choice", 'Who "almost went a day without coffee"?')).toBe(
+      "who_did_it",
+    );
+    expect(inferQuestionCategory("choice", "Round 3: who's behind the glitter prank?")).toBe(
+      "who_did_it",
+    );
   });
 
   it("falls back to trivia for general questions", () => {
