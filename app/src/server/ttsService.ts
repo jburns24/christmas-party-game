@@ -60,7 +60,10 @@ export interface TtsServiceOptions {
   style?: number;
   deliveryTags?: string;
   backstoryTags?: string;
+  /** Timeout (ms) for live question prompt synthesis; kept under the reading safety cap so browser speech fallback can run. */
   timeoutMs?: number;
+  /** Timeout (ms) for on-demand backstory synthesis (no reading safety cap). */
+  backstoryTimeoutMs?: number;
   maxCacheEntries?: number;
   fetchImpl?: typeof fetch;
 }
@@ -75,6 +78,7 @@ export class TtsService {
   private readonly deliveryTags: string;
   private readonly backstoryTags: string;
   private readonly timeoutMs: number;
+  private readonly backstoryTimeoutMs: number;
   private readonly maxCacheEntries: number;
   private readonly fetchImpl: typeof fetch;
   private readonly cache = new Map<string, Buffer>();
@@ -89,7 +93,8 @@ export class TtsService {
     this.style = options.style ?? DEFAULT_ELEVENLABS_STYLE;
     this.deliveryTags = options.deliveryTags ?? DEFAULT_ELEVENLABS_DELIVERY_TAGS;
     this.backstoryTags = options.backstoryTags ?? DEFAULT_ELEVENLABS_BACKSTORY_TAGS;
-    this.timeoutMs = options.timeoutMs ?? 15_000;
+    this.timeoutMs = options.timeoutMs ?? 8_000;
+    this.backstoryTimeoutMs = options.backstoryTimeoutMs ?? 15_000;
     this.maxCacheEntries = options.maxCacheEntries ?? 200;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
@@ -159,7 +164,7 @@ export class TtsService {
 
     const key = this.promptCacheKey(questionId, promptText);
     const formatted = formatTextForModel(promptText, this.modelId, this.deliveryTags);
-    return this.getOrSynthesizeByKey(key, `question "${questionId}"`, formatted);
+    return this.getOrSynthesizeByKey(key, `question "${questionId}"`, formatted, this.timeoutMs);
   }
 
   /**
@@ -179,13 +184,14 @@ export class TtsService {
     const key = this.backstoryCacheKey(trimmed);
     const formatted = formatTextForModel(trimmed, this.modelId, this.backstoryTags);
     const logLabel = label ? `backstory for "${label}"` : "backstory";
-    return this.getOrSynthesizeByKey(key, logLabel, formatted);
+    return this.getOrSynthesizeByKey(key, logLabel, formatted, this.backstoryTimeoutMs);
   }
 
   private async getOrSynthesizeByKey(
     key: string,
     logLabel: string,
     text: string,
+    timeoutMs: number,
   ): Promise<Buffer | null> {
     const cached = this.cache.get(key);
     if (cached) {
@@ -197,16 +203,21 @@ export class TtsService {
       return existing;
     }
 
-    const promise = this.synthesize(key, logLabel, text).finally(() => {
+    const promise = this.synthesize(key, logLabel, text, timeoutMs).finally(() => {
       this.inflight.delete(key);
     });
     this.inflight.set(key, promise);
     return promise;
   }
 
-  private async synthesize(key: string, logLabel: string, text: string): Promise<Buffer | null> {
+  private async synthesize(
+    key: string,
+    logLabel: string,
+    text: string,
+    timeoutMs: number,
+  ): Promise<Buffer | null> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(this.voiceId)}`;

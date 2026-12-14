@@ -228,6 +228,42 @@ describe("TtsService", () => {
     expect(estimateReadingCapMs("Hi")).toBeGreaterThanOrEqual(8_000);
     expect(estimateReadingCapMs("word ".repeat(200))).toBeLessThanOrEqual(45_000);
   });
+
+  it("uses shorter timeoutMs for live question prompts and longer backstoryTimeoutMs for on-demand backstories", async () => {
+    const fakeMp3 = new Uint8Array([0x49, 0x44, 0x33, 0x08]);
+    const slowFetch = vi.fn(
+      (_url: string, init?: { signal?: AbortSignal }) =>
+        new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            resolve({
+              ok: true,
+              status: 200,
+              arrayBuffer: async () => fakeMp3.buffer,
+            });
+          }, 60);
+          init?.signal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        }),
+    );
+
+    const tts = new TtsService({
+      apiKey: "test-key",
+      voiceId: "v1",
+      modelId: "eleven_v4",
+      timeoutMs: 25,
+      backstoryTimeoutMs: 150,
+      fetchImpl: slowFetch as unknown as typeof fetch,
+    });
+
+    // Live question prompt times out at 25ms (< 60ms) so browser speech fallback can run
+    expect(await tts.getOrSynthesize("q-slow", "Short question?")).toBeNull();
+    // On-demand backstory gets the longer 150ms timeout and succeeds at 60ms
+    const backstory = await tts.getOrSynthesizeBackstory("Longer story to tell.", "q-slow");
+    expect(backstory).not.toBeNull();
+    expect(backstory!.length).toBe(4);
+  });
 });
 
 describe("Backstory TTS HTTP endpoint", () => {
