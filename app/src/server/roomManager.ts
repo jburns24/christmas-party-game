@@ -14,6 +14,7 @@ import type {
   ScoreboardEntry,
   ScoringConfig,
 } from "../shared/types.js";
+import { composeSpokenQuestionText, resolveQuestionCategory } from "../shared/categories.js";
 import { scoreQuestion } from "../shared/scoring.js";
 import type { LockInSubmission } from "../shared/scoring.js";
 import type { QuestionBank } from "./questionsLoader.js";
@@ -447,7 +448,7 @@ export class RoomManager {
     // Prefetch first question's TTS audio right away
     const firstQ = room.questions[0];
     if (firstQ && room.voiceEnabled) {
-      this.ttsService?.prefetch(firstQ.id, firstQ.prompt);
+      this.ttsService?.prefetch(firstQ.id, composeSpokenQuestionText(firstQ));
     }
 
     this.beginQuestion(room);
@@ -539,7 +540,7 @@ export class RoomManager {
     // Prefetch the next question's TTS audio while the current reveal is shown
     const nextQ = room.questions[room.currentQuestionIndex + 1];
     if (nextQ && room.voiceEnabled) {
-      this.ttsService?.prefetch(nextQ.id, nextQ.prompt);
+      this.ttsService?.prefetch(nextQ.id, composeSpokenQuestionText(nextQ));
     }
 
     return room;
@@ -813,7 +814,7 @@ export class RoomManager {
 
     if (room.voiceEnabled) {
       room.phase = "reading";
-      const capMs = this.readingCapMsOverride ?? estimateReadingCapMs(q.prompt);
+      const capMs = this.readingCapMsOverride ?? estimateReadingCapMs(composeSpokenQuestionText(q));
       room.readingCapEndsAt = Date.now() + capMs;
       room.readingTimerHandle = setTimeout(() => {
         if (room.phase === "reading") {
@@ -872,7 +873,9 @@ export class RoomManager {
     return {
       id: q.id,
       type: q.type,
+      category: resolveQuestionCategory(q),
       prompt: q.prompt,
+      spokenPrompt: composeSpokenQuestionText(q),
       choices: q.choices,
       index: room.currentQuestionIndex,
       total: room.questions.length,

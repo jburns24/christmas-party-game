@@ -1,4 +1,6 @@
-import type { Question } from "./types.js";
+import { isQuestionCategory } from "./categories.js";
+import { QUESTION_CATEGORIES } from "./types.js";
+import type { Question, QuestionCategory } from "./types.js";
 
 export interface ValidationSuccess {
   ok: true;
@@ -135,6 +137,30 @@ export function validateQuestions(input: unknown): ValidationResult {
       }
     }
 
+    // category (optional)
+    const rawCategory = record["category"];
+    let category: QuestionCategory | undefined;
+    if (rawCategory !== undefined && rawCategory !== null) {
+      if (typeof rawCategory !== "string" || !isQuestionCategory(rawCategory.trim())) {
+        itemErrors.push(
+          `${prefix}: "category" must be one of [${QUESTION_CATEGORIES.join(", ")}] when provided.`,
+        );
+      } else {
+        category = rawCategory.trim() as QuestionCategory;
+      }
+    }
+
+    // intro (optional)
+    const rawIntro = record["intro"];
+    let intro: string | undefined;
+    if (rawIntro !== undefined && rawIntro !== null) {
+      if (typeof rawIntro !== "string") {
+        itemErrors.push(`${prefix}: "intro" must be a string when provided.`);
+      } else if (rawIntro.trim().length > 0) {
+        intro = rawIntro.trim();
+      }
+    }
+
     if (itemErrors.length > 0) {
       errors.push(...itemErrors);
     } else if (rawType === "choice" || rawType === "vote") {
@@ -145,6 +171,8 @@ export function validateQuestions(input: unknown): ValidationResult {
         choices,
         answer,
         ...(revealNote !== undefined ? { reveal_note: revealNote } : {}),
+        ...(category !== undefined ? { category } : {}),
+        ...(intro !== undefined ? { intro } : {}),
       });
     }
   }

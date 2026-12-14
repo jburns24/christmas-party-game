@@ -386,4 +386,39 @@ describe("Backstory TTS HTTP endpoint", () => {
 
     rm.dispose();
   });
+
+  it("synthesizes question TTS with v4 audio tags in front of the category intro and shares prefetch cache", async () => {
+    const fakeMp3 = new Uint8Array([0x49, 0x44, 0x33, 0x0a]);
+    const mockFetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => fakeMp3.buffer,
+    }));
+    const tts = new TtsService({
+      apiKey: "test-key",
+      voiceId: "NOpBlnGInO9m6vDvFkFC",
+      modelId: "eleven_v4",
+      deliveryTags: "[warmly, excited]",
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+    const { app, room, rm } = makeApp(tts);
+
+    // Start game -> prefetches the first question's spoken intro + prompt
+    rm.startGame(room.code);
+    await new Promise((r) => setTimeout(r, 20));
+    const activeQ = rm.getHostState(room.code).currentQuestion!;
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    const prefetchedBody = parseJsonBody(mockFetch.mock.calls[0]!);
+    expect(prefetchedBody.text).toBe(`[warmly, excited] ${activeQ.spokenPrompt}`);
+
+    // Live HTTP request hits the exact same cache key (no second ElevenLabs call)
+    const liveRes = await app.request(`/api/rooms/${room.code}/tts/${activeQ.id}`, {
+      headers: { "x-host-token": room.hostToken },
+    });
+    expect(liveRes.status).toBe(200);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    rm.dispose();
+  });
 });

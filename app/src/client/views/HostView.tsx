@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getCategoryLabel } from "../../shared/categories.js";
 import type { HostRoomState, ServerMessage } from "../../shared/types.js";
 import { assertNever } from "../../shared/types.js";
 import { computeCountdownState } from "../../shared/timer.js";
@@ -323,7 +324,7 @@ export const HostView: React.FC = () => {
       try {
         setVoiceModeLabel("Reading aloud (browser voice)...");
         window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(question.prompt);
+        const utterance = new SpeechSynthesisUtterance(question.spokenPrompt || question.prompt);
         utterance.rate = 1.05;
         utterance.onend = () => notifyDone();
         utterance.onerror = () => notifyDone();
@@ -875,9 +876,15 @@ export const HostView: React.FC = () => {
                     Question {roomState.currentQuestion.index + 1} of{" "}
                     {roomState.currentQuestion.total}
                   </span>
-                  <span className={`q-type-pill type-${roomState.currentQuestion.type}`}>
-                    {roomState.currentQuestion.type === "vote" ? "Most Likely To (Vote)" : "Trivia"}
+                  <span
+                    className={`q-type-pill q-category-pill cat-${roomState.currentQuestion.category}`}
+                    data-testid="question-category-pill"
+                  >
+                    {getCategoryLabel(roomState.currentQuestion.category)}
                   </span>
+                  {roomState.currentQuestion.type === "vote" && (
+                    <span className="q-type-pill type-vote">Vote</span>
+                  )}
                 </div>
 
                 {roomState.phase === "reading" ? (
@@ -945,6 +952,9 @@ export const HostView: React.FC = () => {
               )}
 
               <div className="prompt-card">
+                <div className="prompt-category-eyebrow" data-testid="question-category-eyebrow">
+                  {getCategoryLabel(roomState.currentQuestion.category)}
+                </div>
                 <h1 className="prompt-text">{roomState.currentQuestion.prompt}</h1>
               </div>
 

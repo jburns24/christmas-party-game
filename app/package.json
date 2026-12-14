@@ -1,6 +1,6 @@
 {
   "name": "christmas-party-game",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,6 +12,7 @@
     "start": "node dist/server/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
     "test": "vitest run",
+    "categorize": "tsx scripts/categorize.ts",
     "load-test": "tsx scripts/load-test.ts"
   },
   "dependencies": {
