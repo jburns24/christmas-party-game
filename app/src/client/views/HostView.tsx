@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { HostRoomState, ServerMessage } from "../../shared/types.js";
 import { assertNever } from "../../shared/types.js";
+import { computeCountdownState } from "../../shared/timer.js";
 import { getChoiceTheme } from "../choiceMeta.js";
 import { HostQuestionEditor } from "../components/HostQuestionEditor.js";
 import { Snowfall } from "../components/Snowfall.js";
 import { VersionFooter } from "../components/VersionFooter.js";
+import { playCountdownBeep, unlockCountdownAudio } from "../countdownAudio.js";
 import { ReconnectingWsClient } from "../wsClient.js";
 import type { ConnectionStatus } from "../wsClient.js";
 
@@ -63,15 +65,34 @@ export const HostView: React.FC = () => {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
-  const [displaySecondsLeft, setDisplaySecondsLeft] = useState<number | null>(null);
+  const [remainingMs, setRemainingMs] = useState<number | null>(null);
   const [customLimitInput, setCustomLimitInput] = useState<string>("");
   const [voiceModeLabel, setVoiceModeLabel] = useState<string>("Reading question aloud...");
+  const [backstoryStatus, setBackstoryStatus] = useState<"idle" | "loading" | "playing" | "played">(
+    "idle",
+  );
+  const [backstoryError, setBackstoryError] = useState<string | null>(null);
 
   const wsRef = useRef<ReconnectingWsClient | null>(null);
   const authTokenRef = useRef<string>(authToken);
   authTokenRef.current = authToken;
   const hostTokenRef = useRef<string>(hostToken);
   hostTokenRef.current = hostToken;
+  const lastBeepRef = useRef<{ questionKey: string; second: number } | null>(null);
+  const backstoryAudioRef = useRef<HTMLAudioElement | null>(null);
+  const backstoryAbortRef = useRef<AbortController | null>(null);
+  const backstoryCacheRef = useRef<{ key: string; objectUrl: string } | null>(null);
+
+  // Unlock Web Audio API on the host's first interaction so countdown beeps work without autoplay blocks
+  useEffect(() => {
+    const handleUnlock = () => unlockCountdownAudio();
+    window.addEventListener("pointerdown", handleUnlock, { passive: true });
+    window.addEventListener("keydown", handleUnlock, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", handleUnlock);
+      window.removeEventListener("keydown", handleUnlock);
+    };
+  }, []);
 
   useEffect(() => {
     fetch("/api/config")
@@ -90,21 +111,184 @@ export const HostView: React.FC = () => {
 
   const isUnlocked = config !== null && (!config.hostAuthRequired || authToken.length > 0);
 
-  // Smooth local countdown synced from server timerRemainingMs
+  // Smooth, server-synced countdown bar & per-second urgent beep using monotonic performance.now()
   useEffect(() => {
-    if (!roomState || roomState.phase !== "question" || roomState.timerRemainingMs === null) {
-      setDisplaySecondsLeft(null);
+    if (
+      !roomState ||
+      roomState.phase !== "question" ||
+      roomState.timerRemainingMs === null ||
+      roomState.timerSeconds <= 0
+    ) {
+      setRemainingMs(null);
+      lastBeepRef.current = null;
       return;
     }
-    const endsAt = Date.now() + roomState.timerRemainingMs;
+
+    const questionKey = `${roomState.roomCode}:${roomState.currentQuestionIndex}`;
+    const timerSeconds = roomState.timerSeconds;
+    const deadlinePerfMs = performance.now() + roomState.timerRemainingMs;
+    let rafId = 0;
+
     const tick = () => {
-      const rem = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
-      setDisplaySecondsLeft(rem);
+      const rem = Math.max(0, deadlinePerfMs - performance.now());
+      setRemainingMs(rem);
+
+      const { secondsLeft, urgentThresholdSeconds, isUrgent } = computeCountdownState(
+        rem,
+        timerSeconds,
+      );
+      if (isUrgent && secondsLeft >= 1 && secondsLeft <= urgentThresholdSeconds) {
+        const prev = lastBeepRef.current;
+        if (!prev || prev.questionKey !== questionKey || prev.second !== secondsLeft) {
+          lastBeepRef.current = { questionKey, second: secondsLeft };
+          playCountdownBeep(secondsLeft === 1);
+        }
+      }
+
+      if (rem > 0) {
+        rafId = window.requestAnimationFrame(tick);
+      }
     };
+
     tick();
-    const id = setInterval(tick, 100);
-    return () => clearInterval(id);
-  }, [roomState?.phase, roomState?.currentQuestionIndex, roomState?.timerRemainingMs]);
+    return () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [
+    roomState?.roomCode,
+    roomState?.phase,
+    roomState?.currentQuestionIndex,
+    roomState?.timerSeconds,
+    roomState?.timerRemainingMs,
+  ]);
+
+  const stopBackstoryAudio = useCallback(() => {
+    backstoryAbortRef.current?.abort();
+    backstoryAbortRef.current = null;
+    if (backstoryAudioRef.current) {
+      backstoryAudioRef.current.onended = null;
+      backstoryAudioRef.current.onerror = null;
+      backstoryAudioRef.current.pause();
+      backstoryAudioRef.current.src = "";
+      backstoryAudioRef.current = null;
+    }
+  }, []);
+
+  // Clean up backstory playback & cached blob URL whenever reveal changes or phase leaves reveal
+  useEffect(() => {
+    stopBackstoryAudio();
+    if (backstoryCacheRef.current) {
+      URL.revokeObjectURL(backstoryCacheRef.current.objectUrl);
+      backstoryCacheRef.current = null;
+    }
+    setBackstoryStatus("idle");
+    setBackstoryError(null);
+
+    return () => {
+      stopBackstoryAudio();
+    };
+  }, [
+    roomState?.phase,
+    roomState?.roomCode,
+    roomState?.reveal?.questionId,
+    roomState?.reveal?.revealNote,
+    stopBackstoryAudio,
+  ]);
+
+  const handleToggleBackstoryAudio = useCallback(async () => {
+    if (!roomState || roomState.phase !== "reveal" || !roomState.reveal?.revealNote) {
+      return;
+    }
+    unlockCountdownAudio();
+
+    if (backstoryStatus === "loading" || backstoryStatus === "playing") {
+      stopBackstoryAudio();
+      setBackstoryStatus(backstoryCacheRef.current ? "played" : "idle");
+      return;
+    }
+
+    const questionId = roomState.reveal.questionId;
+    const noteText = roomState.reveal.revealNote;
+    const cacheKey = `${roomState.roomCode}:${questionId}:${noteText}`;
+    setBackstoryError(null);
+
+    const playObjectUrl = async (objectUrl: string) => {
+      const audio = new Audio(objectUrl);
+      backstoryAudioRef.current = audio;
+      audio.onended = () => {
+        if (backstoryAudioRef.current === audio) {
+          backstoryAudioRef.current = null;
+          setBackstoryStatus("played");
+        }
+      };
+      audio.onerror = () => {
+        if (backstoryAudioRef.current === audio) {
+          backstoryAudioRef.current = null;
+          setBackstoryStatus("idle");
+          setBackstoryError("Could not play backstory audio.");
+        }
+      };
+      setBackstoryStatus("playing");
+      await audio.play();
+    };
+
+    if (backstoryCacheRef.current?.key === cacheKey) {
+      try {
+        await playObjectUrl(backstoryCacheRef.current.objectUrl);
+      } catch {
+        setBackstoryStatus("played");
+        setBackstoryError("Playback was blocked — click again to play.");
+      }
+      return;
+    }
+
+    const token = hostTokenRef.current;
+    if (!token) {
+      setBackstoryError("Host session not ready.");
+      return;
+    }
+
+    const controller = new AbortController();
+    backstoryAbortRef.current = controller;
+    setBackstoryStatus("loading");
+
+    try {
+      const url = `/api/rooms/${encodeURIComponent(roomState.roomCode)}/tts/${encodeURIComponent(questionId)}/backstory`;
+      const res = await fetch(url, {
+        headers: { "x-host-token": token },
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (!res.ok) {
+        setBackstoryStatus("idle");
+        setBackstoryError("Backstory audio unavailable — try again.");
+        return;
+      }
+      const blob = await res.blob();
+      if (controller.signal.aborted) return;
+      if (blob.size === 0) {
+        setBackstoryStatus("idle");
+        setBackstoryError("Backstory audio was empty.");
+        return;
+      }
+
+      if (backstoryCacheRef.current) {
+        URL.revokeObjectURL(backstoryCacheRef.current.objectUrl);
+      }
+      const objectUrl = URL.createObjectURL(blob);
+      backstoryCacheRef.current = { key: cacheKey, objectUrl };
+      backstoryAbortRef.current = null;
+      await playObjectUrl(objectUrl);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      setBackstoryStatus(backstoryCacheRef.current ? "played" : "idle");
+      setBackstoryError("Could not load backstory audio.");
+    }
+  }, [backstoryStatus, roomState, stopBackstoryAudio]);
 
   // Voice playback during "reading" phase:
   // 1. Try server-side ElevenLabs TTS audio endpoint if configured
@@ -440,11 +624,23 @@ export const HostView: React.FC = () => {
       ? Math.min(100, Math.round((roomState.lockedInCount / roomState.activePlayerCount) * 100))
       : 0;
 
+  const countdown =
+    roomState.phase === "question" && remainingMs !== null && roomState.timerSeconds > 0
+      ? computeCountdownState(remainingMs, roomState.timerSeconds)
+      : null;
+
   const countPresets = [5, 10, 15, 20, 30].filter((n) => n < roomState.availableQuestionCount);
 
   return (
     <div className="page-shell host-shell">
       <Snowfall />
+      {countdown?.isUrgent && (
+        <div
+          className="low-health-vignette"
+          data-testid="low-health-vignette"
+          aria-hidden="true"
+        />
+      )}
 
       <header className="host-topbar">
         <div className="host-brand">
@@ -704,12 +900,43 @@ export const HostView: React.FC = () => {
                   </div>
                 )}
 
-                {roomState.phase === "question" && displaySecondsLeft !== null && (
-                  <div className={`timer-pill ${displaySecondsLeft <= 2 ? "timer-urgent" : ""}`}>
-                    {displaySecondsLeft}s
+                {roomState.phase === "question" && countdown !== null && (
+                  <div className={`timer-pill ${countdown.isUrgent ? "timer-urgent" : ""}`}>
+                    {countdown.secondsLeft}s
                   </div>
                 )}
               </div>
+
+              {roomState.phase === "question" && countdown !== null && (
+                <div
+                  className={`countdown-bar-card ${
+                    countdown.isUrgent
+                      ? "countdown-urgent"
+                      : countdown.fraction <= 0.5
+                        ? "countdown-caution"
+                        : ""
+                  }`}
+                  data-testid="countdown-bar"
+                  role="progressbar"
+                  aria-label="Question time remaining"
+                  aria-valuemin={0}
+                  aria-valuemax={roomState.timerSeconds}
+                  aria-valuenow={countdown.secondsLeft}
+                >
+                  <div className="countdown-bar-header">
+                    <span className="countdown-bar-label">
+                      {countdown.isUrgent ? "HURRY! TIME ALMOST UP" : "Time Remaining"}
+                    </span>
+                    <span className="countdown-bar-time">{countdown.secondsLeft}s</span>
+                  </div>
+                  <div className="countdown-bar-track">
+                    <div
+                      className="countdown-bar-fill"
+                      style={{ width: `${(countdown.fraction * 100).toFixed(2)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
 
               <div className="prompt-card">
                 <h1 className="prompt-text">{roomState.currentQuestion.prompt}</h1>
@@ -816,9 +1043,52 @@ export const HostView: React.FC = () => {
               {roomState.reveal.revealNote && (
                 <div className="callout-card callout-note">
                   <span className="callout-icon">✦</span>
-                  <div>
-                    <div className="callout-eyebrow">Backstory</div>
+                  <div className="callout-note-body">
+                    <div className="callout-note-header">
+                      <div className="callout-eyebrow">Backstory</div>
+                      {roomState.ttsConfigured && (
+                        <button
+                          type="button"
+                          className={`btn btn-sm backstory-tts-btn ${
+                            backstoryStatus === "playing"
+                              ? "is-playing"
+                              : backstoryStatus === "loading"
+                                ? "is-loading"
+                                : ""
+                          }`}
+                          onClick={handleToggleBackstoryAudio}
+                          aria-live="polite"
+                        >
+                          {backstoryStatus === "loading" ? (
+                            <>
+                              <span className="backstory-spinner" aria-hidden="true" />
+                              <span>Loading...</span>
+                            </>
+                          ) : backstoryStatus === "playing" ? (
+                            <>
+                              <span className="backstory-stop-icon" aria-hidden="true" />
+                              <span>Stop</span>
+                            </>
+                          ) : backstoryStatus === "played" ? (
+                            <>
+                              <span aria-hidden="true">↻</span>
+                              <span>Replay Backstory</span>
+                            </>
+                          ) : (
+                            <>
+                              <span aria-hidden="true">▶</span>
+                              <span>Read Backstory</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
                     <div className="callout-note-text">{roomState.reveal.revealNote}</div>
+                    {backstoryError && (
+                      <div className="backstory-tts-error" role="status">
+                        {backstoryError}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
