@@ -117,7 +117,8 @@ export const HostView: React.FC = () => {
       !roomState ||
       roomState.phase !== "question" ||
       roomState.timerRemainingMs === null ||
-      roomState.timerSeconds <= 0
+      roomState.timerDurationMs === null ||
+      roomState.timerDurationMs <= 0
     ) {
       setRemainingMs(null);
       lastBeepRef.current = null;
@@ -125,7 +126,7 @@ export const HostView: React.FC = () => {
     }
 
     const questionKey = `${roomState.roomCode}:${roomState.currentQuestionIndex}`;
-    const timerSeconds = roomState.timerSeconds;
+    const activeTimerSeconds = roomState.timerDurationMs / 1000;
     const deadlinePerfMs = performance.now() + roomState.timerRemainingMs;
     let rafId = 0;
 
@@ -135,7 +136,7 @@ export const HostView: React.FC = () => {
 
       const { secondsLeft, urgentThresholdSeconds, isUrgent } = computeCountdownState(
         rem,
-        timerSeconds,
+        activeTimerSeconds,
       );
       if (isUrgent && secondsLeft >= 1 && secondsLeft <= urgentThresholdSeconds) {
         const prev = lastBeepRef.current;
@@ -160,7 +161,7 @@ export const HostView: React.FC = () => {
     roomState?.roomCode,
     roomState?.phase,
     roomState?.currentQuestionIndex,
-    roomState?.timerSeconds,
+    roomState?.timerDurationMs,
     roomState?.timerRemainingMs,
   ]);
 
@@ -624,9 +625,14 @@ export const HostView: React.FC = () => {
       ? Math.min(100, Math.round((roomState.lockedInCount / roomState.activePlayerCount) * 100))
       : 0;
 
+  const activeTimerSeconds =
+    roomState.timerDurationMs !== null && roomState.timerDurationMs > 0
+      ? roomState.timerDurationMs / 1000
+      : 0;
+
   const countdown =
-    roomState.phase === "question" && remainingMs !== null && roomState.timerSeconds > 0
-      ? computeCountdownState(remainingMs, roomState.timerSeconds)
+    roomState.phase === "question" && remainingMs !== null && activeTimerSeconds > 0
+      ? computeCountdownState(remainingMs, activeTimerSeconds)
       : null;
 
   const countPresets = [5, 10, 15, 20, 30].filter((n) => n < roomState.availableQuestionCount);
@@ -920,7 +926,7 @@ export const HostView: React.FC = () => {
                   role="progressbar"
                   aria-label="Question time remaining"
                   aria-valuemin={0}
-                  aria-valuemax={roomState.timerSeconds}
+                  aria-valuemax={activeTimerSeconds}
                   aria-valuenow={countdown.secondsLeft}
                 >
                   <div className="countdown-bar-header">

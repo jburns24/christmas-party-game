@@ -342,4 +342,38 @@ describe("RoomManager game flow, reading phase, timer expiry, reveal pause, ties
 
     rm.dispose();
   });
+
+  it("keeps timerDurationMs locked to the active question deadline even if timerSeconds changes mid-question", () => {
+    vi.useFakeTimers();
+    const rm = new RoomManager({
+      defaultBanks: [BANK_A],
+      defaultQuestionSource: "file",
+      defaultTimerSeconds: 10,
+      scoring: DEFAULT_SCORING_CONFIG,
+    });
+    const room = rm.createRoom();
+    rm.setVoiceEnabled(room.code, false);
+
+    // Before question starts, timerDurationMs is null
+    expect(rm.getHostState(room.code).timerDurationMs).toBeNull();
+
+    rm.startGame(room.code);
+    const live = rm.getHostState(room.code);
+    expect(live.phase).toBe("question");
+    expect(live.timerSeconds).toBe(10);
+    expect(live.timerDurationMs).toBe(10_000);
+
+    // Changing timerSeconds mid-question updates the setting for future questions,
+    // but leaves the active question's timerDurationMs intact
+    rm.setTimerSeconds(room.code, 3);
+    const afterChange = rm.getHostState(room.code);
+    expect(afterChange.timerSeconds).toBe(3);
+    expect(afterChange.timerDurationMs).toBe(10_000);
+
+    // Once revealed, timerDurationMs clears back to null
+    rm.revealQuestion(room.code);
+    expect(rm.getHostState(room.code).timerDurationMs).toBeNull();
+
+    rm.dispose();
+  });
 });

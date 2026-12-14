@@ -49,6 +49,7 @@ export interface RoomRecord {
   lockInCounter: number;
   timerSeconds: number;
   voiceEnabled: boolean;
+  activeTimerDurationMs: number | null;
   questionEndsAt: number | null;
   answeringStartedAt: number | null;
   timerHandle: ReturnType<typeof setTimeout> | null;
@@ -187,6 +188,7 @@ export class RoomManager {
       lockInCounter: 0,
       timerSeconds: this.defaultTimerSeconds,
       voiceEnabled: true,
+      activeTimerDurationMs: null,
       questionEndsAt: null,
       answeringStartedAt: null,
       timerHandle: null,
@@ -674,6 +676,10 @@ export class RoomManager {
       lockedInCount: room.lockIns.size,
       activePlayerCount,
       timerSeconds: room.timerSeconds,
+      timerDurationMs:
+        room.phase === "question" && room.activeTimerDurationMs !== null
+          ? room.activeTimerDurationMs
+          : null,
       timerRemainingMs:
         room.phase === "question" && room.questionEndsAt !== null
           ? Math.max(0, room.questionEndsAt - Date.now())
@@ -829,6 +835,7 @@ export class RoomManager {
 
     if (room.timerSeconds > 0) {
       const durationMs = room.timerSeconds * 1000;
+      room.activeTimerDurationMs = durationMs;
       room.questionEndsAt = Date.now() + durationMs;
       room.timerHandle = setTimeout(() => {
         if (room.phase === "question") {
@@ -837,6 +844,7 @@ export class RoomManager {
         }
       }, durationMs);
     } else {
+      room.activeTimerDurationMs = null;
       room.questionEndsAt = null;
     }
   }
@@ -846,6 +854,7 @@ export class RoomManager {
       clearTimeout(room.timerHandle);
       room.timerHandle = null;
     }
+    room.activeTimerDurationMs = null;
     room.questionEndsAt = null;
     if (room.readingTimerHandle !== null) {
       clearTimeout(room.readingTimerHandle);
