@@ -96,6 +96,27 @@ describe("inferQuestionCategory", () => {
     ).toBe("story");
   });
 
+  it("keeps quote completions as finish_the_quote even when a story or remember-when cue is present", () => {
+    expect(
+      inferQuestionCategory(
+        "choice",
+        'Finish Elf A\'s quote from the story hour: "Never trust a ____ before noon"',
+      ),
+    ).toBe("finish_the_quote");
+    expect(
+      inferQuestionCategory(
+        "choice",
+        'Remember when Frosty shouted "I am the ____ of the party"? Finish it.',
+      ),
+    ).toBe("finish_the_quote");
+    expect(
+      inferQuestionCategory(
+        "choice",
+        'Story time: finish Santa\'s catchphrase, "Ho, ho, ____"',
+      ),
+    ).toBe("finish_the_quote");
+  });
+
   it("classifies lore and office event prompts as lore", () => {
     expect(
       inferQuestionCategory("choice", "North Pole lore: which board game was banned in 2022?"),

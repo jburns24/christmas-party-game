@@ -59,13 +59,8 @@ export function inferQuestionCategory(type: QuestionType, prompt: string): Quest
     return "who_said";
   }
 
-  // Stories and multi-message threads (e.g. "Finish Joshua's story: ...", "In the <date> lunch thread ...")
-  if (
-    /^finish\b[^:]*\bstory\b/i.test(p) ||
-    /\bstory\s*:/i.test(p) ||
-    /^in\s+the\b.+\bthread\b/i.test(p) ||
-    /^(?:remember\s+when|back\s+in\s+\d{4}|during\s+the\b)/i.test(p)
-  ) {
+  // "Finish Joshua's story: ..." (quote/catchphrase words exempt so quote completions stay finish_the_quote)
+  if (/^finish\b(?![^:]*\b(?:quote|catchphrase|line|saying)\b)[^:]*\bstory\b/i.test(p)) {
     return "story";
   }
 
@@ -76,6 +71,15 @@ export function inferQuestionCategory(type: QuestionType, prompt: string): Quest
     /\bcatchphrase\b/i.test(p)
   ) {
     return "finish_the_quote";
+  }
+
+  // Other stories and multi-message threads (e.g. "In the <date> lunch thread ...")
+  if (
+    /\bstory\s*:/i.test(p) ||
+    /^in\s+the\b.+\bthread\b/i.test(p) ||
+    /^(?:remember\s+when|back\s+in\s+\d{4}|during\s+the\b)/i.test(p)
+  ) {
+    return "story";
   }
 
   // Lore and office events (e.g. "Jorsh Borns lore: ...", "Office Presidential Election ...: who was elected")
