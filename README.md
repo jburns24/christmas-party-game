@@ -23,7 +23,7 @@ A Jackbox-style holiday party trivia game designed for ~16–30 players on phone
   - 4-letter room code, shareable join URL, local SVG QR code, and live player lobby.
   - Protected by `HOST_PASSWORD` so strangers on the internet cannot host or view questions.
   - **Multiple question banks & question-count picker**: load a single file, a directory of `.json` banks, or a comma-separated list via `QUESTIONS_PATH`, or upload/paste a JSON bank directly in the lobby. Pick which bank(s) to play and choose **Play All** or any count up to the full pool (drawn randomly without repeats).
-  - **ElevenLabs Voice Reading & Backstory Read-Aloud**: reads each question prompt aloud server-side (API key never reaches the browser), caches audio in memory, and prefetches the next question during the current reveal. Includes a **Read Backstory** button next to the `reveal_note` Backstory card on the reveal screen (with loading/playing/stop/replay states, cached per backstory text so repeated clicks never re-bill, and automatically hidden when TTS isn't configured). Tuned for enthusiastic storytelling delivery (`stability=0.35`, `similarity_boost=0.75`, and `eleven_v4`/`eleven_v3`-only expressive audio tags that are omitted on older models so tags are never spoken literally). Falls back automatically to browser `speechSynthesis` (or skips straight to the timer) if unconfigured or unavailable, with a server-side safety cap and a host **Voice: ON / Muted** toggle plus **Skip Voice & Start Timer** button.
+  - **ElevenLabs Voice Reading, Category Spoken Intros & Backstory Read-Aloud**: reads each question aloud server-side as `<intro> <prompt>` (API key never reaches the browser), caches audio in memory, and prefetches the next question during the current reveal. Each question is categorized (`who_said`, `most_likely_to`, `finish_the_quote`, `who_did_it`, `lore`, `story`, or `trivia` — either explicitly in JSON or inferred automatically) and announced with a deterministic per-question grandpa-storyteller intro (plus a matching category pill & eyebrow on the TV screen). Bare-quote prompts are introduced with a "Who said it?" lead-in, and `Most likely to ...` vote prompts strip the duplicate leading phrase automatically. Includes a **Read Backstory** button next to the `reveal_note` Backstory card on the reveal screen (with loading/playing/stop/replay states, cached per backstory text so repeated clicks never re-bill, and automatically hidden when TTS isn't configured). Tuned for enthusiastic storytelling delivery (`stability=0.35`, `similarity_boost=0.75`, and `eleven_v4`/`eleven_v3`-only expressive audio tags prepended at the front and omitted on older models so tags are never spoken literally). Falls back automatically to browser `speechSynthesis` (using the same intro text without tags) or skips straight to the timer if unconfigured or unavailable, with a server-side safety cap and a host **Voice: ON / Muted** toggle plus **Skip Voice & Start Timer** button.
   - **Answer timer, countdown bar & low-health urgency**: up to 6 choices in a color-coded 2×3 grid with distinct icons. Phones stay locked while the question is read aloud; once reading finishes, a prominent server-synced countdown bar drains smoothly alongside the live `X of N locked in` progress bar and auto-reveals when time expires. Near the end of the timer, the host screen pulses a crimson low-health vignette and plays a Web Audio API beep each second (unlocked automatically on the host's first click/keypress): final **5s** for timers > 5s, final **3s** for 4–5s timers, final **2s** for the default 3s timer, and final **1s** for 1–2s timers.
   - **Pause after reveal**: reveal highlights winning choice(s), shows who picked what, displays a **First to Lock In** callout, shows optional `reveal_note` ("Backstory") card with optional **Read Backstory** voice playback, and lists all question winners in lock-in order with points earned. Waits for the host to press **Next** (no auto-advance from reveal or scoreboard).
   - **Scoreboard & Final Podium**: ranked leaderboard between questions, 1st/2nd/3rd podium with **Co-Winners** display on ties, plus `Same Players (Replay)` and `New Room`.
@@ -125,6 +125,27 @@ Validation rules (enforced on startup and on host UI upload/paste):
 - `choices`: array of **2 to 6** unique non-empty strings.
 - `answer`: for `"choice"`, must match one of `choices`; for `"vote"`, must be `null`.
 - `reveal_note`: optional string.
+- `category`: optional enum (`"who_said"`, `"most_likely_to"`, `"finish_the_quote"`, `"who_did_it"`, `"lore"`, `"story"`, `"trivia"`). When omitted, inferred deterministically from `type` and `prompt`.
+- `intro`: optional custom spoken intro override string (replaces the default category intro for that question).
+
+### Reviewing & Writing Categories (`npm run categorize`)
+
+Use the built-in CLI to preview inferred categories for a private question bank (never committed to Git) and optionally write them into the file so you can review or override any entry:
+
+```bash
+cd app
+# Print inferred/explicit categories and summary counts (read-only)
+npm run categorize -- /path/to/questions.json
+
+# Also preview the composed spoken intro + prompt for each question
+npm run categorize -- /path/to/questions.json --show-intro
+
+# Write inferred `category` fields into questions missing one (preserves all other fields)
+npm run categorize -- /path/to/questions.json --write
+
+# Re-infer and overwrite existing `category` fields as well
+npm run categorize -- /path/to/questions.json --write --overwrite
+```
 
 ## Deploying on k3s (Homelab / arm64)
 
