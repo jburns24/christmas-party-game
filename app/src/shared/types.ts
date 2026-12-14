@@ -124,6 +124,7 @@ export interface HostRoomState {
   lockedInCount: number;
   activePlayerCount: number;
   timerSeconds: number;
+  timerDurationMs: number | null;
   timerRemainingMs: number | null;
   readingCapRemainingMs: number | null;
   voiceEnabled: boolean;

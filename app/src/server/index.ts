@@ -18,6 +18,11 @@ export function startServer() {
     apiKey: config.elevenLabsApiKey,
     voiceId: config.elevenLabsVoiceId,
     modelId: config.elevenLabsModelId,
+    stability: config.elevenLabsStability,
+    similarityBoost: config.elevenLabsSimilarityBoost,
+    style: config.elevenLabsStyle,
+    deliveryTags: config.elevenLabsDeliveryTags,
+    backstoryTags: config.elevenLabsBackstoryTags,
   });
 
   const totalQuestions = loaded.banks.reduce((sum, b) => sum + b.questions.length, 0);

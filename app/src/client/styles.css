@@ -752,9 +752,124 @@ textarea {
 }
 
 .timer-pill.timer-urgent {
-  background: rgba(214, 40, 40, 0.38);
+  background: rgba(214, 40, 40, 0.45);
   border-color: #ff6b6b;
   color: #ffe3e3;
+  animation: timer-pill-pulse 1s ease-in-out infinite;
+}
+
+@keyframes timer-pill-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(255, 77, 77, 0.55);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow: 0 0 22px 6px rgba(255, 77, 77, 0.45);
+  }
+}
+
+/* Prominent countdown bar on Host TV */
+.countdown-bar-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 18px;
+  border-radius: var(--radius-md);
+  background: rgba(6, 20, 14, 0.82);
+  border: 2px solid rgba(245, 197, 66, 0.42);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.countdown-bar-card.countdown-caution {
+  border-color: rgba(249, 115, 22, 0.72);
+}
+
+.countdown-bar-card.countdown-urgent {
+  border-color: #ff4d4d;
+  background: rgba(58, 10, 10, 0.78);
+  box-shadow: 0 0 28px rgba(220, 38, 38, 0.5);
+}
+
+.countdown-bar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.countdown-bar-label {
+  font-size: 0.9rem;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--gold-bright);
+}
+
+.countdown-bar-card.countdown-urgent .countdown-bar-label {
+  color: #ffb3b3;
+}
+
+.countdown-bar-time {
+  font-size: 1.25rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: var(--cream);
+}
+
+.countdown-bar-track {
+  height: 22px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.13);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.countdown-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2fb344 0%, #74d966 45%, var(--gold) 100%);
+  box-shadow: 0 0 14px rgba(116, 217, 102, 0.45);
+  will-change: width;
+}
+
+.countdown-bar-card.countdown-caution .countdown-bar-fill {
+  background: linear-gradient(90deg, #f59e0b 0%, var(--gold-bright) 100%);
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.55);
+}
+
+.countdown-bar-card.countdown-urgent .countdown-bar-fill {
+  background: linear-gradient(90deg, #b91c1c 0%, #ef4444 55%, #ff8080 100%);
+  box-shadow: 0 0 20px rgba(239, 68, 68, 0.85);
+}
+
+/* Video-game low-health red vignette pulse overlay */
+.low-health-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 44%,
+    rgba(220, 38, 38, 0.34) 76%,
+    rgba(165, 18, 18, 0.82) 100%
+  );
+  box-shadow: inset 0 0 110px 30px rgba(220, 38, 38, 0.78);
+  animation: low-health-pulse 1s ease-in-out infinite;
+}
+
+@keyframes low-health-pulse {
+  0%,
+  100% {
+    opacity: 0.38;
+  }
+  45% {
+    opacity: 1;
+  }
 }
 
 .prompt-card {
@@ -883,6 +998,77 @@ textarea {
 .callout-note {
   background: rgba(255, 253, 245, 0.12);
   border: 1px solid rgba(255, 253, 245, 0.28);
+}
+
+.callout-note-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.callout-note-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.callout-note-header .callout-eyebrow {
+  margin-bottom: 0;
+}
+
+.backstory-tts-btn {
+  background: linear-gradient(135deg, var(--gold) 0%, #e09f1f 100%);
+  color: #1b1404;
+  border: 1px solid rgba(255, 224, 125, 0.85);
+  box-shadow: 0 4px 14px rgba(245, 197, 66, 0.28);
+  padding: 6px 14px;
+  font-size: 0.86rem;
+  font-weight: 800;
+}
+
+.backstory-tts-btn.is-playing {
+  background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%);
+  color: #ffffff;
+  border-color: #fca5a5;
+  box-shadow: 0 4px 16px rgba(239, 68, 68, 0.45);
+}
+
+.backstory-tts-btn.is-loading {
+  background: rgba(245, 197, 66, 0.28);
+  color: var(--gold-bright);
+  border-color: rgba(245, 197, 66, 0.65);
+}
+
+.backstory-stop-icon {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.backstory-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  animation: backstory-spin 0.75s linear infinite;
+}
+
+@keyframes backstory-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.backstory-tts-error {
+  margin-top: 8px;
+  font-size: 0.85rem;
+  color: #ffd7d7;
 }
 
 .callout-icon {
