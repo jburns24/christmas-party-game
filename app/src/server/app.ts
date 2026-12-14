@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
 import QRCode from "qrcode";
+import { composeSpokenQuestionText } from "../shared/categories.js";
 import type { SampleQuestionPreview } from "../shared/types.js";
 import type { AppConfig } from "./config.js";
 import { RoomError } from "./roomManager.js";
@@ -95,7 +96,8 @@ export function createHttpApp(
       return c.json({ error: "Question not found." }, 404);
     }
 
-    const audio = await ttsService.getOrSynthesize(question.id, question.prompt);
+    const spokenText = composeSpokenQuestionText(question);
+    const audio = await ttsService.getOrSynthesize(question.id, spokenText);
     if (!audio) {
       return c.json({ error: "TTS synthesis unavailable." }, 503);
     }

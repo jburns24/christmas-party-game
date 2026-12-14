@@ -95,4 +95,59 @@ describe("validateQuestions", () => {
       expect(res.errors.some((e) => e.includes('must be null for "vote"'))).toBe(true);
     }
   });
+
+  it("accepts optional category and intro fields and ignores extra private metadata", () => {
+    const res = validateQuestions([
+      {
+        id: "q1",
+        type: "choice",
+        prompt: '"Tinsel belongs in production"',
+        choices: ["Elf A", "Reindeer B"],
+        answer: "Elf A",
+        category: "who_said",
+        intro: "Gather round, who said this one?",
+        subject_person: "Elf A",
+        source_url: "https://example.invalid/msg/1",
+        notes: "private note",
+        old_number: 42,
+      },
+      {
+        id: "q2",
+        type: "vote",
+        prompt: "Most likely to forget their coat?",
+        choices: ["Elf A", "Reindeer B"],
+        answer: null,
+        category: null,
+        intro: "   ",
+      },
+    ]);
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.questions[0]?.category).toBe("who_said");
+      expect(res.questions[0]?.intro).toBe("Gather round, who said this one?");
+      expect(res.questions[1]?.category).toBeUndefined();
+      expect(res.questions[1]?.intro).toBeUndefined();
+    }
+  });
+
+  it("rejects invalid category enum values and non-string intro values", () => {
+    const res = validateQuestions([
+      {
+        id: "q1",
+        type: "choice",
+        prompt: "Pick one",
+        choices: ["A", "B"],
+        answer: "A",
+        category: "made_up_category",
+        intro: 123,
+      },
+    ]);
+
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.errors.some((e) => e.includes('"category" must be one of'))).toBe(true);
+      expect(res.errors.some((e) => e.includes('"intro" must be a string'))).toBe(true);
+    }
+  });
 });

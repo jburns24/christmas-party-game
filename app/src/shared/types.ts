@@ -1,5 +1,17 @@
 export type QuestionType = "choice" | "vote";
 
+export const QUESTION_CATEGORIES = [
+  "who_said",
+  "most_likely_to",
+  "finish_the_quote",
+  "who_did_it",
+  "lore",
+  "story",
+  "trivia",
+] as const;
+
+export type QuestionCategory = (typeof QUESTION_CATEGORIES)[number];
+
 export interface Question {
   id: string;
   type: QuestionType;
@@ -7,6 +19,8 @@ export interface Question {
   choices: string[];
   answer: string | null;
   reveal_note?: string;
+  category?: QuestionCategory;
+  intro?: string;
 }
 
 export interface SampleQuestionPreview {
@@ -56,7 +70,10 @@ export interface PlayerSummary {
 export interface PublicQuestion {
   id: string;
   type: QuestionType;
+  category: QuestionCategory;
   prompt: string;
+  /** Spoken text (`<intro> <prompt>`) without audio tags, used for browser speech fallback and TTS parity. */
+  spokenPrompt: string;
   choices: string[];
   index: number;
   total: number;

@@ -376,4 +376,43 @@ describe("RoomManager game flow, reading phase, timer expiry, reveal pause, ties
 
     rm.dispose();
   });
+
+  it("exposes resolved category and spokenPrompt on PublicQuestion during reading and question phases", () => {
+    const bankWithQuotes: QuestionBank = {
+      id: "quotes",
+      name: "Quotes",
+      source: "file",
+      questions: [
+        {
+          id: "q-bare",
+          type: "choice",
+          prompt: '"Pass the tinsel!"',
+          choices: ["Elf A", "Reindeer B"],
+          answer: "Elf A",
+        },
+      ],
+    };
+    const rm = new RoomManager({
+      defaultBanks: [bankWithQuotes],
+      defaultQuestionSource: "file",
+      defaultTimerSeconds: 3,
+      scoring: DEFAULT_SCORING_CONFIG,
+    });
+    const room = rm.createRoom();
+    rm.startGame(room.code);
+
+    const readingState = rm.getHostState(room.code);
+    expect(readingState.phase).toBe("reading");
+    expect(readingState.currentQuestion?.category).toBe("who_said");
+    expect(readingState.currentQuestion?.spokenPrompt).toContain('"Pass the tinsel!"');
+    expect(readingState.currentQuestion?.spokenPrompt).toMatch(/who\s+.*said/i);
+    expect(readingState.currentQuestion?.spokenPrompt).not.toMatch(/^\[[^\]]+\]/);
+
+    rm.finishReading(room.code, "q-bare");
+    const questionState = rm.getHostState(room.code);
+    expect(questionState.phase).toBe("question");
+    expect(questionState.currentQuestion?.category).toBe("who_said");
+
+    rm.dispose();
+  });
 });

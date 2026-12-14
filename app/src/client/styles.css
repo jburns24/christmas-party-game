@@ -700,6 +700,48 @@ textarea {
   color: #f3d9fa;
 }
 
+.q-category-pill.cat-who_said {
+  background: rgba(196, 69, 54, 0.42);
+  border: 1px solid rgba(255, 179, 167, 0.6);
+  color: #ffe3de;
+}
+
+.q-category-pill.cat-most_likely_to {
+  background: rgba(123, 44, 191, 0.42);
+  border: 1px solid rgba(218, 165, 255, 0.6);
+  color: #f3d9fa;
+}
+
+.q-category-pill.cat-finish_the_quote {
+  background: rgba(217, 119, 6, 0.42);
+  border: 1px solid rgba(253, 224, 71, 0.6);
+  color: #fef3c7;
+}
+
+.q-category-pill.cat-who_did_it {
+  background: rgba(15, 118, 110, 0.45);
+  border: 1px solid rgba(153, 246, 228, 0.55);
+  color: #ccfbf1;
+}
+
+.q-category-pill.cat-lore {
+  background: rgba(67, 56, 202, 0.45);
+  border: 1px solid rgba(199, 210, 254, 0.55);
+  color: #e0e7ff;
+}
+
+.q-category-pill.cat-story {
+  background: rgba(154, 52, 18, 0.45);
+  border: 1px solid rgba(253, 186, 116, 0.6);
+  color: #ffedd5;
+}
+
+.q-category-pill.cat-trivia {
+  background: rgba(28, 93, 153, 0.38);
+  border: 1px solid rgba(116, 192, 252, 0.5);
+  color: #d0ebff;
+}
+
 .lockin-bar-wrap {
   flex: 1;
   min-width: 240px;
@@ -876,10 +918,24 @@ textarea {
   background: linear-gradient(180deg, rgba(255, 253, 245, 0.98) 0%, rgba(252, 244, 224, 0.95) 100%);
   color: #12261b;
   border-radius: 24px;
-  padding: 34px 40px;
+  padding: 30px 40px 34px;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.42);
   border: 3px solid var(--gold);
   text-align: center;
+}
+
+.prompt-category-eyebrow {
+  display: inline-block;
+  margin-bottom: 12px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(18, 38, 27, 0.08);
+  border: 1px solid rgba(18, 38, 27, 0.16);
+  color: #7c2d12;
+  font-size: 0.9rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
 }
 
 .prompt-text {
