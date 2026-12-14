@@ -106,6 +106,45 @@ export function createHttpApp(
     });
   });
 
+  app.get("/api/rooms/:roomCode/tts/:questionId/backstory", async (c) => {
+    if (!ttsService.isConfigured()) {
+      return c.json({ error: "TTS is not configured." }, 404);
+    }
+
+    const roomCode = c.req.param("roomCode");
+    const questionId = c.req.param("questionId");
+    const hostToken = c.req.header("x-host-token") ?? "";
+
+    try {
+      roomManager.verifyHost(roomCode, hostToken);
+    } catch (err) {
+      if (err instanceof RoomError) {
+        return c.json({ error: err.message }, err.code === "ROOM_NOT_FOUND" ? 404 : 401);
+      }
+      return c.json({ error: "Unauthorized." }, 401);
+    }
+
+    const question = roomManager.getQuestionByIdInRoom(roomCode, questionId);
+    if (!question) {
+      return c.json({ error: "Question not found." }, 404);
+    }
+
+    const backstory = question.reveal_note?.trim() ?? "";
+    if (backstory.length === 0) {
+      return c.json({ error: "Question has no backstory." }, 404);
+    }
+
+    const audio = await ttsService.getOrSynthesizeBackstory(backstory, question.id);
+    if (!audio) {
+      return c.json({ error: "TTS synthesis unavailable." }, 503);
+    }
+
+    return c.body(new Uint8Array(audio), 200, {
+      "Content-Type": "audio/mpeg",
+      "Cache-Control": "private, max-age=3600",
+    });
+  });
+
   app.get("/api/qr", async (c) => {
     const rawUrl = c.req.query("url") ?? "";
     if (rawUrl.length === 0 || rawUrl.length > 512) {
